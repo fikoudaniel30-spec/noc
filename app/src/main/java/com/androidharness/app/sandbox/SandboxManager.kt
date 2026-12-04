@@ -149,6 +149,9 @@ class SandboxManager(
 
     private val prefs = context.getSharedPreferences("noc-sandbox", Context.MODE_PRIVATE)
 
+    /** Serialize rootfs replacement and all PRoot executions across Run/Desktop/Terminal. */
+    private val executionMutex = kotlinx.coroutines.sync.Mutex()
+
     /** One install at a time: a second tap must not delete the tree being written. */
     private val installMutex = kotlinx.coroutines.sync.Mutex()
 
@@ -214,7 +217,15 @@ class SandboxManager(
         else -> null
     }
 
+    /**
+     * Source copy of the Termux PRoot package. Android blocks direct app-data
+     * exec, so [launcherPrefix] starts this ELF through linker64 with argv[0]
+     * explicitly set to the ELF path.
+     */
     private fun prootBinary(): File? = File(linuxEnv.prefix, "bin/proot").takeIf { it.isFile }
+
+    /** App-private source path, retained for diagnostics and package repair. */
+    private fun sourceProot(): File = File(linuxEnv.prefix, "bin/proot")
 
     /**
      * Installs PRoot (through the app's Termux package manager) and unpacks the
@@ -227,7 +238,9 @@ class SandboxManager(
         if (isInstalled(image)) return@withContext Result.success(Unit)
         installMutex.lock()
         try {
-          installLocked(image, onProgress)
+          executionMutex.lock()
+          try { installLocked(image, onProgress) }
+          finally { executionMutex.unlock() }
         } finally {
           installMutex.unlock()
         }
@@ -332,10 +345,15 @@ class SandboxManager(
 
     /** Deletes one image's root filesystem. The shared folder survives on purpose. */
     suspend fun reset(image: SandboxImage = active) = withContext(Dispatchers.IO) {
-        rootfsOf(image).deleteRecursively()
-        File(sandboxDir, "${image.id}.new").deleteRecursively()
-        if (image == active) refreshState()
-        Unit
+        executionMutex.lock()
+        try {
+            rootfsOf(image).deleteRecursively()
+            File(sandboxDir, "${image.id}.new").deleteRecursively()
+            if (image == active) refreshState()
+            Unit
+        } finally {
+            executionMutex.unlock()
+        }
     }
 
     /**
@@ -347,6 +365,17 @@ class SandboxManager(
         cwd: String = "/root",
         timeoutSeconds: Int = 120,
         image: SandboxImage = active,
+    ): SandboxRun = withContext(Dispatchers.IO) {
+        executionMutex.lock()
+        try { execLocked(command, cwd, timeoutSeconds, image) }
+        finally { executionMutex.unlock() }
+    }
+
+    private suspend fun execLocked(
+        command: String,
+        cwd: String,
+        timeoutSeconds: Int,
+        image: SandboxImage,
     ): SandboxRun = withContext(Dispatchers.IO) {
         val proot = prootBinary() ?: throw IllegalStateException("The sandbox is not installed yet.")
         // Installs made before the launcher was calibrated get one probe here.
@@ -451,19 +480,22 @@ class SandboxManager(
      */
     private fun launcherPrefix(proot: File): List<String> {
         val linker = linuxEnv.linkerPath()
-        return when (prefs.getString("launcher", null)) {
-            "direct" -> listOf(proot.absolutePath)
-            "linker" -> if (linker != null) listOf(linker, proot.absolutePath) else listOf(proot.absolutePath)
-            else -> if (linker != null) listOf(linker, proot.absolutePath) else listOf(proot.absolutePath)
+        // Direct exec is denied for app-private executables on recent Android.
+        // `--argv0` is essential: without it PRoot re-execs the first guest binary
+        // as /bin/busybox or /usr/bin/dash on the *host*, which produces ENOENT.
+        return if (linker != null) {
+            listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath)
+        } else {
+            listOf(proot.absolutePath)
         }
     }
 
-    /** Runs `proot --version` both ways and remembers the form that works. */
+    /** Tests PRoot through Android's linker while preserving PRoot as argv[0]. */
     private suspend fun calibrateLauncher(proot: File) = withContext(Dispatchers.IO) {
         val linker = linuxEnv.linkerPath()
         val candidates = buildList {
             add("direct" to listOf(proot.absolutePath, "--version"))
-            if (linker != null) add("linker" to listOf(linker, proot.absolutePath, "--version"))
+            if (linker != null) add("linker-argv0" to listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath, "--version"))
         }
         for ((name, cmd) in candidates) {
             val ok = runCatching {
@@ -494,14 +526,18 @@ class SandboxManager(
         sb.appendLine("rootfs: ${rootfs.absolutePath}")
         sb.appendLine("rootfs exists: ${rootfs.isDirectory}")
         sb.appendLine("proot: ${proot?.absolutePath ?: "MISSING"}")
+        sb.appendLine("proot app copy: ${sourceProot().absolutePath} (exists: ${sourceProot().isFile})")
         sb.appendLine("proot size: ${proot?.length() ?: 0}")
+        sb.appendLine("proot ELF: ${proot?.let { isElf(it) } ?: false}")
+        sb.appendLine("proot executable bit: ${proot?.canExecute() ?: false}")
+        sb.appendLine("proot launcher: linker64 --argv0 <proot> <proot> …")
         sb.appendLine("linker: ${linker ?: "none"}")
-        sb.appendLine("launcher: ${prefs.getString("launcher", null) ?: "unset"}")
+        sb.appendLine("launcher preference: ${prefs.getString("launcher", null) ?: "unset"}")
         sb.appendLine("shell: ${active.shellBinary} (exists: ${File(rootfs, active.shellBinary.removePrefix("/")).exists()})")
         if (proot != null) {
             for ((name, cmd) in buildList {
                 add("direct" to listOf(proot.absolutePath, "--version"))
-                if (linker != null) add("linker" to listOf(linker, proot.absolutePath, "--version"))
+                if (linker != null) add("linker-argv0" to listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath, "--version"))
             }) {
                 val line = runCatching {
                     val p = ProcessBuilder(cmd).directory(sandboxDir)

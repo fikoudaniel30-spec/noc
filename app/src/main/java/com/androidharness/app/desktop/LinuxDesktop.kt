@@ -86,7 +86,13 @@ class LinuxDesktop(
         try {
             val run = sandbox.exec(INSTALL_SCRIPT, cwd = "/root", timeoutSeconds = 1800, image = image)
             if (run.exitCode != 0) {
-                val reason = run.stderr.ifBlank { run.stdout }.trim().takeLast(400).ifBlank { "apt-get failed." }
+                val details = buildString {
+                    append("apt-get exit ").append(run.exitCode)
+                    if (run.timedOut) append(" (timeout)")
+                    if (run.stderr.isNotBlank()) appendLine().append(run.stderr.trimEnd())
+                    if (run.stdout.isNotBlank()) appendLine().append(run.stdout.trimEnd())
+                }
+                val reason = details.takeLast(2500)
                 _state.value = DesktopState.Failed(reason)
                 return@withContext Result.failure(IllegalStateException(reason))
             }
@@ -99,8 +105,17 @@ class LinuxDesktop(
     }
 
     /** Starts Xvfb + XFCE + x11vnc + noVNC inside the sandbox. */
-    fun start(): Result<Unit> {
+    suspend fun start(): Result<Unit> {
         if (!isInstalled) return Result.failure(IllegalStateException("Install the desktop first."))
+        if (!sandbox.isInstalled(SandboxImage.DEBIAN)) {
+            return Result.failure(IllegalStateException("Install the Debian sandbox first."))
+        }
+        // If Android killed the long-running desktop process, its marker is
+        // stale. Detect it and reinstall instead of pretending it is running.
+        if (process?.isAlive == false) {
+            process = null
+            _state.value = DesktopState.Ready
+        }
         if (process?.isAlive == true) {
             _state.value = DesktopState.Running
             return Result.success(Unit)

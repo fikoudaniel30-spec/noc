@@ -93,7 +93,9 @@ internal fun DesktopCard(container: AppContainer) {
                     OutlinedButton(
                         enabled = state is DesktopState.Ready || state is DesktopState.Running,
                         onClick = {
-                            if (state is DesktopState.Running) container.desktop.stop() else container.desktop.start()
+                            if (state is DesktopState.Running) container.desktop.stop() else {
+                                container.desktop.start().onFailure { error = it.message ?: "Could not start the desktop." }
+                            }
                         },
                     ) { Text(if (state is DesktopState.Running) "Stop" else "Start") }
 

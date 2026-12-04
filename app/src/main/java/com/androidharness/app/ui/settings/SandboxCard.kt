@@ -156,8 +156,12 @@ internal fun SandboxCard(container: AppContainer) {
                                 output = buildString {
                                     appendLine("\$ $command")
                                     appendLine("exit ${run.exitCode} · %.1fs".format(run.seconds))
-                                    append(run.stdout)
-                                    if (run.stderr.isNotBlank()) appendLine().append(run.stderr)
+                                    if (run.stdout.isNotBlank()) append(run.stdout)
+                                    if (run.stderr.isNotBlank()) {
+                                        if (run.stdout.isNotBlank()) appendLine()
+                                        append(run.stderr)
+                                    }
+                                    if (run.stdout.isBlank() && run.stderr.isBlank()) append("(no output)")
                                 }.trim()
                                 busy = false
                             }
