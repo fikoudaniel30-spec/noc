@@ -189,7 +189,7 @@ internal fun FtpServerSection(c: AppContainer) {
     val project = projects.firstOrNull { it.id == projectId } ?: projects.firstOrNull()
     val fs = remember(project) { project?.let { runCatching { c.workspace.fsFor(it) }.getOrNull() } }
     var port by remember { mutableStateOf("2121") }
-    var username by remember { mutableStateOf("androidharness") }
+    var username by remember { mutableStateOf("noc") }
     var password by remember { mutableStateOf(ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }) }
     var reveal by remember { mutableStateOf(false) }
     var lan by remember { mutableStateOf(false) }
