@@ -1,20 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- AH monogram: the A's right leg is the H's left leg, and one strap crosses both letters. -->
+<!-- NOC mark: a closed box (the sandbox) holding a terminal prompt. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- A diagonal and shared stem -->
+    <!-- The box: everything inside it is the sandbox, nothing outside is reachable. -->
     <path
-        android:fillColor="#FFF4F4F7"
-        android:pathData="M32.04,72.36 L39.96,72.36 L51.12,51.79 L51.12,72.36 L58.32,72.36 L58.32,35.64 L51.12,35.64 Z" />
-    <!-- H right leg -->
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFEDEDF2"
+        android:strokeWidth="4.5"
+        android:pathData="M40,24 L68,24 A16,16 0 0 1 84,40 L84,68 A16,16 0 0 1 68,84 L40,84 A16,16 0 0 1 24,68 L24,40 A16,16 0 0 1 40,24 Z" />
+    <!-- The prompt. -->
     <path
-        android:fillColor="#FFF4F4F7"
-        android:pathData="M68.76,35.64 L75.96,35.64 L75.96,72.36 L68.76,72.36 Z" />
-    <!-- strap -->
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF6EE7B7"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,44 L52,52 L43,60" />
     <path
-        android:fillColor="#FF3DDC84"
-        android:pathData="M37.66,61.56 L40.64,55.8 L75.96,55.8 L75.96,61.56 Z" />
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF6EE7B7"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M59,64 L68,64" />
 </vector>
