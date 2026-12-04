@@ -227,6 +227,13 @@ class SandboxManager(
     /** App-private source path, retained for diagnostics and package repair. */
     private fun sourceProot(): File = File(linuxEnv.prefix, "bin/proot")
 
+    private fun hasElfHeader(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val bytes = ByteArray(4)
+            input.read(bytes) == 4 && bytes.contentEquals(byteArrayOf(0x7f, 0x45, 0x4c, 0x46))
+        }
+    }.getOrDefault(false)
+
     /**
      * Installs PRoot (through the app's Termux package manager) and unpacks the
      * chosen image. Safe to call when everything is already there.
@@ -528,7 +535,7 @@ class SandboxManager(
         sb.appendLine("proot: ${proot?.absolutePath ?: "MISSING"}")
         sb.appendLine("proot app copy: ${sourceProot().absolutePath} (exists: ${sourceProot().isFile})")
         sb.appendLine("proot size: ${proot?.length() ?: 0}")
-        sb.appendLine("proot ELF: ${proot?.let { isElf(it) } ?: false}")
+        sb.appendLine("proot ELF: ${proot?.let { hasElfHeader(it) } ?: false}")
         sb.appendLine("proot executable bit: ${proot?.canExecute() ?: false}")
         sb.appendLine("proot launcher: linker64 --argv0 <proot> <proot> …")
         sb.appendLine("linker: ${linker ?: "none"}")
