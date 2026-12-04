@@ -16,6 +16,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +38,7 @@ internal fun DesktopCard(container: AppContainer) {
     val state by container.desktop.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
 
     Column(
         Modifier.fillMaxWidth().padding(bottom = 12.dp),
