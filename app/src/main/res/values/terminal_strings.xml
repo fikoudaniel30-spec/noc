@@ -36,4 +36,5 @@
     <string name="terminal_key_right">Right arrow</string>
     <string name="terminal_modifier_once">%1$s for the next key</string>
     <string name="terminal_modifier_locked">%1$s locked on</string>
+    <string name="terminal_sandbox_mode">Sandbox</string>
 </resources>

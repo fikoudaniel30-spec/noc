@@ -16,12 +16,22 @@ import java.io.File
 class InteractiveTerminalManager(
     private val linuxEnv: LinuxEnvironmentManager,
     private val runManager: RunManager,
+    private val sandbox: com.androidharness.app.sandbox.SandboxManager? = null,
 ) {
     private val _sessions = MutableStateFlow<Map<String, TerminalSession>>(emptyMap())
     val sessions: StateFlow<Map<String, TerminalSession>> = _sessions
 
     /** The Terminal screen's last choice between the interactive terminal and command mode. */
     val preferInteractive = MutableStateFlow(true)
+
+    /**
+     * New terminals open inside the isolated Alpine sandbox as soon as it is
+     * installed. False falls back to the app's own shell (the phone side).
+     */
+    val sandboxMode = MutableStateFlow(true)
+
+    /** True once the sandbox rootfs and PRoot are on disk. */
+    val sandboxAvailable: Boolean get() = sandbox?.isInstalled == true
 
     /** Font size in sp, shared by every session so a pinch carries over. */
     val fontSizeSp = MutableStateFlow(13f)
@@ -51,7 +61,11 @@ class InteractiveTerminalManager(
         session(key)?.takeIf { it.running }?.let { return it }
         check(!storageMaintenance) { "Storage cleanup is running. Try again in a moment." }
         val launch = launchSpec()
-        val dir = cwd.takeIf { it.isDirectory } ?: linuxEnv.shellFallbackRoot
+        val dir = if (sandboxMode.value && sandboxAvailable) {
+            sandbox!!.sandboxDir
+        } else {
+            cwd.takeIf { it.isDirectory } ?: linuxEnv.shellFallbackRoot
+        }
         val pty = Pty.start(launch.executable, launch.argv, launch.env, dir, rows, cols)
         runManager.acquireKeepalive()
         val session = TerminalSession(key, launch.name, pty, rows, cols) { runManager.releaseKeepalive() }
@@ -70,6 +84,11 @@ class InteractiveTerminalManager(
     private class Launch(val name: String, val executable: String, val argv: List<String>, val env: Map<String, String>)
 
     private fun launchSpec(): Launch {
+        sandbox?.takeIf { sandboxMode.value && it.isInstalled }?.let { box ->
+            val proot = box.prootExecutable() ?: return@let
+            val argv = box.argv(proot, listOf("/bin/sh", "-l"), "/root")
+            return Launch("sandbox", argv.first(), argv, box.hostEnvironment())
+        }
         val env = LinkedHashMap(linuxEnv.processEnv())
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"

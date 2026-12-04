@@ -36,4 +36,5 @@
     <string name="terminal_key_right">"Flèche droite"</string>
     <string name="terminal_modifier_once">"%1$s pour la touche suivante"</string>
     <string name="terminal_modifier_locked">"%1$s verrouillé"</string>
+    <string name="terminal_sandbox_mode">Bac à sable</string>
 </resources>

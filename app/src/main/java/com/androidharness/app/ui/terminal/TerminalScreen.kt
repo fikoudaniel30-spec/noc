@@ -113,6 +113,8 @@ fun TerminalScreen(
     // The interactive (PTY) terminal runs local workspaces as the app user; SSH stays in command mode.
     val pty = container.interactiveTerminal
     val preferInteractive by pty.preferInteractive.collectAsStateWithLifecycle()
+    val sandboxMode by pty.sandboxMode.collectAsStateWithLifecycle()
+    val sandboxAvailable = pty.sandboxAvailable
     val interactiveAvailable = pty.supported && workspace != null && remote == null
     val interactive = interactiveAvailable && preferInteractive
     val ptyKey = workspace?.displayPath.orEmpty()
@@ -183,6 +185,22 @@ fun TerminalScreen(
                 },
                 onBack = onBack,
                 actions = {
+                    if (interactive && sandboxAvailable) {
+                        com.androidharness.app.ui.common.IconToggleButton(
+                            checked = sandboxMode,
+                            onCheckedChange = { on ->
+                                pty.sandboxMode.value = on
+                                // Restart into the chosen runtime instead of mixing both.
+                                pty.close(ptyKey)
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.Shield,
+                                contentDescription = uiContext.getString(R.string.terminal_sandbox_mode),
+                                tint = if (sandboxMode) scheme.primary else scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     if (interactiveAvailable) {
                         com.androidharness.app.ui.common.IconToggleButton(
                             checked = interactive,

@@ -228,7 +228,7 @@ class SandboxManager(
         val process = try {
             ProcessBuilder(argv(proot, listOf("/bin/sh", "-c", command), cwd))
                 .directory(sandboxDir)
-                .apply { environment().putAll(hostEnv()) }
+                .apply { environment().putAll(hostEnvironment()) }
                 .start()
         } catch (e: Exception) {
             return@withContext SandboxRun(127, "", "Could not start PRoot: ${e.message}", false, 0.0)
@@ -281,7 +281,13 @@ class SandboxManager(
         else listOf(proot.absolutePath) + args
     }
 
-    private fun hostEnv(): Map<String, String> = LinkedHashMap(linuxEnv.processEnv()).apply {
+    /** The environment PRoot itself needs on the host side (not the guest's). */
+    fun hostEnvironment(): Map<String, String> = buildHostEnv()
+
+    /** The PRoot binary, once installed. */
+    fun prootExecutable(): File? = prootBinary()
+
+    private fun buildHostEnv(): Map<String, String> = LinkedHashMap(linuxEnv.processEnv()).apply {
         // Termux's LD_PRELOAD shim rewrites interpreter paths for its own prefix;
         // wrapping PRoot with it would rewrite the guest's binaries too.
         remove("LD_PRELOAD")
