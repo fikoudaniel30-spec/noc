@@ -140,6 +140,9 @@ class SandboxManager(
 
     private val prefs = context.getSharedPreferences("noc-sandbox", Context.MODE_PRIVATE)
 
+    /** One install at a time: a second tap must not delete the tree being written. */
+    private val installMutex = kotlinx.coroutines.sync.Mutex()
+
     /** Everything this feature owns lives under one directory, easy to wipe. */
     val sandboxDir: File = File(context.filesDir, "sandbox")
 
@@ -213,6 +216,19 @@ class SandboxManager(
         onProgress: suspend (String) -> Unit = {},
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (isInstalled(image)) return@withContext Result.success(Unit)
+        installMutex.lock()
+        try {
+          installLocked(image, onProgress)
+        } finally {
+          installMutex.unlock()
+        }
+    }
+
+    private suspend fun installLocked(
+        image: SandboxImage,
+        onProgress: suspend (String) -> Unit,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (isInstalled(image)) return@withContext Result.success(Unit)
         val arch = guestArch()
             ?: return@withContext Result.failure(IllegalStateException("NOC sandboxes need an arm64-v8a or x86_64 device."))
         val archiveSpec = image.archives[arch]
@@ -256,7 +272,17 @@ class SandboxManager(
             val staging = File(sandboxDir, "${image.id}.new")
             staging.deleteRecursively()
             staging.mkdirs()
-            extract(archive, staging, archiveSpec.compression)
+            for (dir in listOf("etc", "root", "tmp", "share", "work", "usr", "var", "bin", "sbin", "lib", "proc", "dev")) {
+                File(staging, dir).mkdirs()
+            }
+            val entries = extract(archive, staging, archiveSpec.compression)
+            if (!File(staging, "etc").isDirectory) {
+                staging.deleteRecursively()
+                val reason = "Unpacking ${image.label} produced $entries entries but no /etc; " +
+                    "the download was probably truncated. Retry the install."
+                _state.value = SandboxState.Failed(reason)
+                return@withContext Result.failure(IllegalStateException(reason))
+            }
 
             File(staging, MARKER).writeText(image.version)
             File(staging, "etc").mkdirs()
@@ -462,8 +488,9 @@ class SandboxManager(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Unpacks a rootfs, preserving symlinks, hard links and modes. */
-    private fun extract(archive: File, target: File, compression: String) {
+    /** Unpacks a rootfs, preserving symlinks, hard links and modes. Returns the entry count. */
+    private fun extract(archive: File, target: File, compression: String): Int {
+        var written = 0
         val root = target.canonicalFile
         val raw = archive.inputStream().buffered()
         val decompressed: InputStream = when (compression) {
@@ -507,9 +534,11 @@ class SandboxManager(
                             runCatching { Os.chmod(canonical.absolutePath, entry.mode and 0xFFF) }
                         }
                     }
+                    written++
                 }
             }
         }
+        return written
     }
 }
 
