@@ -24,8 +24,8 @@ whole repository stays MIT.
 | | NOC |
 |---|---|
 | App shell | AndroidHarness base: Kotlin, Jetpack Compose, single APK |
-| Isolation | **New**: Alpine rootfs entered through PRoot — nothing from the phone is bound |
-| Package manager | **New**: `apk add` inside the sandbox, independent of Android |
+| Isolation | **New**: Alpine or Debian rootfs entered through PRoot — nothing from the phone is bound |
+| Package manager | **New**: `apk add` (Alpine) or `apt-get install` (Debian), independent of Android |
 | Agent tools | Harness toolset (files, git, shell, browser, skills, subagents) + `sandbox` |
 | Package id | `dev.lord8mysteries.noc` (debug: `.debug`, installs next to the original app) |
 
@@ -34,12 +34,14 @@ whole repository stays MIT.
 ```
 /sdcard, /data, other apps   ✗  not mounted, not reachable
 /dev, /proc, /sys            ✓  bound (kernel facilities every userspace needs)
-/share                       ✓  the only bridge: app files/sandbox/share
+/share                       ✓  two-way bridge: app files/sandbox/share
+/work                        ✓  a copy of a project, so the real files are never written
 rootfs                       ✓  Alpine 3.22, musl, aarch64 or x86_64
 ```
 
 * First use installs PRoot (through the app's Termux package layer) and unpacks a pinned,
-  SHA-256-verified Alpine minirootfs (~4 MB download, ~10 MB on disk).
+  SHA-256-verified image: **Alpine 3.22.8** (~4 MB) or **Debian 12 bookworm** (~95 MB).
+  Each image lives in its own directory, selectable in Settings → Environment.
 * The agent's `sandbox` tool runs commands there (`apk add python3 nodejs git …`,
   `gcc`, `make`, anything Alpine ships).
 * `Reset` deletes the rootfs and starts clean; the shared folder survives.

@@ -51,7 +51,7 @@ fun HarnessLogoMorph(
     modifier: Modifier = Modifier,
 ) {
     val target = if (morph == LogoMorph.Code) LogoShape.Code else LogoShape.Sparkles
-    val slots = remember(morph) { slotsBetween(LogoShape.Monogram, target) }
+    val slots = remember(morph) { slotsBetween(LogoShape.Sparkles, target) }
     val paths = remember { List(slots.size) { Path() } }
     Canvas(modifier) {
         val p = progress().coerceIn(0f, 1f)

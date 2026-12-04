@@ -79,7 +79,7 @@ import com.androidharness.app.ui.common.TextButton
  * while writing) and the line of text beside it rolls up to each new step.
  */
 @Composable
-internal fun AgentStatusBar(action: String?, busy: Boolean, shape: LogoShape = LogoShape.Monogram) {
+internal fun AgentStatusBar(action: String?, busy: Boolean, shape: LogoShape = LogoShape.Sparkles) {
     AnimatedVisibility(
         visible = busy && action != null,
         enter = fadeIn(tween(150)) + expandVertically(animationSpec = fastSpatialSpec()),
@@ -117,7 +117,7 @@ internal fun codeLogoShape(
     writing: Boolean,
     lastTool: LogoShape?,
 ): LogoShape = when {
-    waiting -> LogoShape.Monogram
+    waiting -> LogoShape.Sparkles
     runningCall != null -> toolLogoShape(runningCall)
     drafting -> LogoShape.Pencil
     thinking -> LogoShape.Sparkles
@@ -136,7 +136,7 @@ internal fun toolLogoShape(call: com.androidharness.app.core.ToolCallData): Logo
         com.androidharness.app.agent.ToolActivityKind.EDIT -> if (call.name == "pkg_install" || call.name == "android_sdk_install") LogoShape.Terminal else LogoShape.Pencil
         com.androidharness.app.agent.ToolActivityKind.COMMAND, com.androidharness.app.agent.ToolActivityKind.VERIFY -> LogoShape.Terminal
         com.androidharness.app.agent.ToolActivityKind.SUBAGENT -> LogoShape.Sparkles
-        com.androidharness.app.agent.ToolActivityKind.QUESTION -> LogoShape.Monogram
+        com.androidharness.app.agent.ToolActivityKind.QUESTION -> LogoShape.Sparkles
         com.androidharness.app.agent.ToolActivityKind.OTHER -> if (call.name in setOf("delete_file", "move_file", "create_dir", "file_restore"))
             LogoShape.Pencil else if (call.name.startsWith("git_")) LogoShape.Terminal else LogoShape.Code
     }

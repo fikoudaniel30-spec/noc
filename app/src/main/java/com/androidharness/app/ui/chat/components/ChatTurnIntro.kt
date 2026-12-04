@@ -66,7 +66,7 @@ internal fun ChatTurnIntro(started: Boolean, onFinished: () -> Unit, modifier: M
     val scheme = MaterialTheme.colorScheme
     val pop = remember { Animatable(0f) }
     val reveal = remember { Animatable(0f) }
-    var shape by remember { mutableStateOf(LogoShape.Monogram) }
+    var shape by remember { mutableStateOf(LogoShape.Sparkles) }
     val finished by rememberUpdatedState(onFinished)
     val modelStarted by rememberUpdatedState(started)
     LaunchedEffect(Unit) {
