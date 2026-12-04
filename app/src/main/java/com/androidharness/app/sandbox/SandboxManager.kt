@@ -319,6 +319,7 @@ class SandboxManager(
                 staging.deleteRecursively()
             }
             // `state` always mirrors the active image, whichever one finished.
+            prootBinary()?.let { calibrateLauncher(it) }
             refreshState()
             onProgress("${image.label} ready — ${image.version}")
             Result.success(Unit)
@@ -348,6 +349,8 @@ class SandboxManager(
         image: SandboxImage = active,
     ): SandboxRun = withContext(Dispatchers.IO) {
         val proot = prootBinary() ?: throw IllegalStateException("The sandbox is not installed yet.")
+        // Installs made before the launcher was calibrated get one probe here.
+        if (prefs.getString("launcher", null) == null) calibrateLauncher(proot)
         val started = System.nanoTime()
         val process = try {
             ProcessBuilder(argv(proot, shellCommand(image, command), cwd, image))
@@ -435,9 +438,83 @@ class SandboxManager(
             "-w", guestCwd,
         )
         args += guestCommand
+        return launcherPrefix(proot) + args
+    }
+
+    /**
+     * Android 10+ blocks execve of app-data files for targetSdk 29+, so the
+     * Termux binaries normally go through /system/bin/linker64. PRoot is a
+     * special case: it traces its own children and re-execs them, and going
+     * through the linker makes its argv[0] the linker path. Both forms are
+     * tried at install time and the one that actually answers `--version` is
+     * remembered.
+     */
+    private fun launcherPrefix(proot: File): List<String> {
         val linker = linuxEnv.linkerPath()
-        return if (linker != null) listOf(linker, proot.absolutePath) + args
-        else listOf(proot.absolutePath) + args
+        return when (prefs.getString("launcher", null)) {
+            "direct" -> listOf(proot.absolutePath)
+            "linker" -> if (linker != null) listOf(linker, proot.absolutePath) else listOf(proot.absolutePath)
+            else -> if (linker != null) listOf(linker, proot.absolutePath) else listOf(proot.absolutePath)
+        }
+    }
+
+    /** Runs `proot --version` both ways and remembers the form that works. */
+    private suspend fun calibrateLauncher(proot: File) = withContext(Dispatchers.IO) {
+        val linker = linuxEnv.linkerPath()
+        val candidates = buildList {
+            add("direct" to listOf(proot.absolutePath, "--version"))
+            if (linker != null) add("linker" to listOf(linker, proot.absolutePath, "--version"))
+        }
+        for ((name, cmd) in candidates) {
+            val ok = runCatching {
+                val process = ProcessBuilder(cmd)
+                    .directory(sandboxDir)
+                    .apply { environment().putAll(hostEnvironment()) }
+                    .redirectErrorStream(true)
+                    .start()
+                val text = process.inputStream.bufferedReader().readText()
+                val finished = process.waitFor(20, TimeUnit.SECONDS)
+                finished && process.exitValue() == 0 && text.contains("proot", ignoreCase = true)
+            }.getOrDefault(false)
+            if (ok) {
+                prefs.edit().putString("launcher", name).apply()
+                Log.i(TAG, "PRoot launcher: $name")
+                return@withContext name
+            }
+        }
+        prefs.edit().remove("launcher").apply()
+        "unresolved"
+    }
+
+    /** Human-readable probe used by the settings card when a command does nothing. */
+    suspend fun diagnose(): String = withContext(Dispatchers.IO) {
+        val proot = prootBinary()
+        val linker = linuxEnv.linkerPath()
+        val sb = StringBuilder()
+        sb.appendLine("rootfs: ${rootfs.absolutePath}")
+        sb.appendLine("rootfs exists: ${rootfs.isDirectory}")
+        sb.appendLine("proot: ${proot?.absolutePath ?: "MISSING"}")
+        sb.appendLine("proot size: ${proot?.length() ?: 0}")
+        sb.appendLine("linker: ${linker ?: "none"}")
+        sb.appendLine("launcher: ${prefs.getString("launcher", null) ?: "unset"}")
+        sb.appendLine("shell: ${active.shellBinary} (exists: ${File(rootfs, active.shellBinary.removePrefix("/")).exists()})")
+        if (proot != null) {
+            for ((name, cmd) in buildList {
+                add("direct" to listOf(proot.absolutePath, "--version"))
+                if (linker != null) add("linker" to listOf(linker, proot.absolutePath, "--version"))
+            }) {
+                val line = runCatching {
+                    val p = ProcessBuilder(cmd).directory(sandboxDir)
+                        .apply { environment().putAll(hostEnvironment()) }
+                        .redirectErrorStream(true).start()
+                    val text = p.inputStream.bufferedReader().readText().lines().firstOrNull().orEmpty()
+                    val done = p.waitFor(15, TimeUnit.SECONDS)
+                    "$name -> exit=${if (done) p.exitValue() else "timeout"} ${text.take(80)}"
+                }.getOrElse { "$name -> ${it.message}" }
+                sb.appendLine(line)
+            }
+        }
+        sb.toString()
     }
 
     /** Names of the user's environment secrets, for the agent to know what exists. */

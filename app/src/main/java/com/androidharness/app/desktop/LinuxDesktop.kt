@@ -40,8 +40,8 @@ class LinuxDesktop(
             set -e
             export DEBIAN_FRONTEND=noninteractive
             mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-            apt-get update -qq
-            apt-get install -y --no-install-recommends \
+            apt-get -o APT::Sandbox::User=root update -qq
+            apt-get -o APT::Sandbox::User=root install -y --no-install-recommends \
               xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify \
               firefox-esr fonts-dejavu-core ca-certificates procps
             mkdir -p $GUEST_DIR
@@ -108,7 +108,7 @@ class LinuxDesktop(
         val proot = sandbox.prootExecutable()
             ?: return Result.failure(IllegalStateException("PRoot is missing; reinstall the sandbox."))
         return runCatching {
-            process = ProcessBuilder(sandbox.argv(proot, listOf("/bin/sh", "-c", START_SCRIPT), "/root"))
+            process = ProcessBuilder(sandbox.argv(proot, sandbox.shellCommand(SandboxImage.DEBIAN, START_SCRIPT), "/root", SandboxImage.DEBIAN))
                 .directory(sandbox.sandboxDir)
                 .apply { environment().putAll(sandbox.hostEnvironment()) }
                 .start()

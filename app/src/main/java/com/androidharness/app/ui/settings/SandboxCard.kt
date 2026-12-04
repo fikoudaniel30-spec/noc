@@ -163,6 +163,16 @@ internal fun SandboxCard(container: AppContainer) {
                             }
                         },
                     ) { Text(if (busy) "Working…" else "Run") }
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                output = container.sandbox.diagnose()
+                                busy = false
+                            }
+                        },
+                    ) { Text("Diagnose") }
                     if (output.isNotBlank()) {
                         TextButton(onClick = { output = "" }) { Text("Clear") }
                     }
