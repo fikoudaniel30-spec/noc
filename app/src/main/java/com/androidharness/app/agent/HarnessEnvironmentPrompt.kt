@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** Built from the same schemas supplied to the provider, never from a second tool catalog. */
 internal object HarnessEnvironmentPrompt {
-    const val SKILL = "androidharness-environment"
+    const val SKILL = "noc-environment"
     fun value(value: String): String = JsonPrimitive(com.androidharness.app.tools.SecretRedactor.redact(value)).toString()
 
     fun toolIndex(tools: List<ToolSchema>): String = buildString {

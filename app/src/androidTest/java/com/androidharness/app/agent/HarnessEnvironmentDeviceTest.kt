@@ -113,9 +113,9 @@ class HarnessEnvironmentDeviceTest {
     @Test fun planModeAndDisabledSkillKeepTheirRestrictions() = runBlocking {
         val root = File(c.appContext.cacheDir, "plan-environment-${System.nanoTime()}").apply { mkdirs() }
         val requests = mutableListOf<Request>()
-        val guide = c.skills.view("androidharness-environment").getOrThrow().content
-        val disabled = SkillStore(mapOf("androidharness-environment" to SkillStore.BundledSkill("androidharness-environment", guide)),
-            File(root, "skills"), { null }, { setOf("androidharness-environment") })
+        val guide = c.skills.view("noc-environment").getOrThrow().content
+        val disabled = SkillStore(mapOf("noc-environment" to SkillStore.BundledSkill("noc-environment", guide)),
+            File(root, "skills"), { null }, { setOf("noc-environment") })
         try {
             run(engine(provider(requests), ToolRegistry(listOf(tool("read_file"), tool("write_file", false))), disabled), FileFs(root), mode = AgentMode.PLAN)
             val request = requests.single()
@@ -145,7 +145,7 @@ class HarnessEnvironmentDeviceTest {
             assertTrue(request.prompt.contains("Document-tree workspace"))
             assertTrue(request.prompt.contains("access: read only"))
             val result = SkillViewTool(c.skills).execute(buildJsonObject {
-                put("name", "androidharness-environment"); put("file_path", "references/device-access.md")
+                put("name", "noc-environment"); put("file_path", "references/device-access.md")
             }, ToolContext(selected))
             assertTrue(result.output, result.ok)
             assertTrue(result.output.contains("Shizuku"))
