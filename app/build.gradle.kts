@@ -62,8 +62,8 @@ android {
         applicationId = "dev.lord8mysteries.noc"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         if (hasNdk) {
@@ -80,14 +80,22 @@ android {
 
     signingConfigs {
         getByName("debug") {
-            // Prefer the stable debug key kept in the gitignored signing-keys/
-            // folder. AGP's default path is machine-dependent (it resolved to
-            // ~/.config/.android on this box and silently generated a fresh
-            // key there), and a stray debug keystore makes every install on a
-            // device that already has the app fail with a signature mismatch.
-            val stableDebugKey = rootProject.file("signing-keys/debug.keystore")
-            if (stableDebugKey.exists()) {
-                storeFile = stableDebugKey
+            // NOC pins one debug key in the repository so every build has the
+            // same signature and a downloaded update installs over the
+            // previous one. AGP's machine-local default key changes per runner,
+            // which is exactly how updates end up rejected with
+            // "different signing certificate".
+            val p12 = rootProject.file("signing-keys/debug.p12")
+            val jks = rootProject.file("signing-keys/debug.keystore")
+            when {
+                p12.exists() -> {
+                    storeFile = p12
+                    storeType = "PKCS12"
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
+                jks.exists() -> storeFile = jks
             }
         }
     }
@@ -103,7 +111,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
-            applicationIdSuffix = ".debug"
+            // Same package id as release: the app must be called NOC, not "NOC Dev".
         }
         // Opt-in, non-debuggable release-equivalent window for card frame measurements.
         // Test hosts never enter the normal release APK.

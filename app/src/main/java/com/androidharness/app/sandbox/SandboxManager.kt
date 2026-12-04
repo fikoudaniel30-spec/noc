@@ -14,8 +14,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -23,7 +25,7 @@ import kotlin.concurrent.thread
 /** Where the sandbox stands, for the UI and for tool callers. */
 sealed class SandboxState {
     object NotInstalled : SandboxState()
-    data class Installing(val step: String) : SandboxState()
+    data class Installing(val step: String, val percent: Int? = null) : SandboxState()
     data class Ready(val version: String) : SandboxState()
     data class Failed(val message: String) : SandboxState()
 }
@@ -36,18 +38,70 @@ data class SandboxRun(
     val seconds: Double,
 )
 
+/** One downloadable root filesystem. Pinned URL + checksum, never "latest". */
+data class SandboxArchive(val url: String, val sha256: String, val compression: String)
+
 /**
- * An Alpine Linux root filesystem entered through PRoot, deliberately separate
+ * The Linux distributions NOC can run commands in. Each one gets its own
+ * directory under `filesDir/sandbox`, its own marker file and its own pin, so
+ * installing Debian never touches an existing Alpine tree.
+ */
+enum class SandboxImage(
+    val id: String,
+    val label: String,
+    val version: String,
+    val loginShell: String,
+    val sizeHint: String,
+    val archives: Map<String, SandboxArchive>,
+) {
+    ALPINE(
+        id = "alpine",
+        label = "Alpine",
+        version = "3.22.8",
+        loginShell = "/bin/sh",
+        sizeHint = "≈4 MB download",
+        archives = mapOf(
+            "aarch64" to SandboxArchive(
+                "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz",
+                "36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4", "gz",
+            ),
+            "x86_64" to SandboxArchive(
+                "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz",
+                "2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5", "gz",
+            ),
+        ),
+    ),
+    DEBIAN(
+        id = "debian",
+        label = "Debian 12",
+        version = "bookworm",
+        loginShell = "/bin/bash",
+        sizeHint = "≈95 MB download",
+        archives = mapOf(
+            "aarch64" to SandboxArchive(
+                "https://images.linuxcontainers.org/images/debian/bookworm/arm64/default/20261204_05%3A24/rootfs.tar.xz",
+                "9ffe4b2ba55e95a9b68958aa1e6767b46526963f8f66fae134788c98edc169ad", "xz",
+            ),
+            "x86_64" to SandboxArchive(
+                "https://images.linuxcontainers.org/images/debian/bookworm/amd64/default/20261204_05%3A24/rootfs.tar.xz",
+                "cf3485d5e610fb063286cc9bcbd3d69dac3ec84b7320bfd0ad8d996e19c93c41", "xz",
+            ),
+        ),
+    ),
+}
+
+/**
+ * An isolated Linux root filesystem entered through PRoot, deliberately separate
  * from the phone and from the app's own Termux-style prefix.
  *
- * What is shared with the device: the kernel, the network, and three bind
- * mounts (`/dev`, `/proc`, `/sys`) that every Linux userspace expects. Nothing
- * else. There is no bind for `/sdcard`, `/storage` or `/data`, so a command run
- * here cannot read the user's files, other apps, or the Android system.
+ * Shared with the device: the kernel, the network, and three bind mounts
+ * (`/dev`, `/proc`, `/sys`) that every Linux userspace expects. Nothing else.
+ * `/share` is the explicit two-way bridge; `/work` is a *copy* of a project, so
+ * the sandbox writes into the copy and the phone's files stay untouched.
  *
- * PRoot is a fake-root tracer, not a hardened hypervisor: the app's own UID and
- * SELinux domain still own the processes. Use it to keep the agent away from
- * the phone, not to run hostile code.
+ * PRoot is a fake-root tracer, not a hardened hypervisor: the app's UID and
+ * SELinux domain still own the processes. Use it to keep the agent away from the
+ * phone, not to run hostile code.
  */
 class SandboxManager(
     private val context: Context,
@@ -60,13 +114,12 @@ class SandboxManager(
         /** Written at the root of a finished rootfs; its content is the version. */
         private const val MARKER = ".noc-sandbox"
 
-        private val SHA256 = mapOf(
-            "aarch64" to "36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4",
-            "x86_64" to "2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5",
-        )
+        /** Never copied into a project export: build output, VCS data, caches. */
+        private val SKIP_DIRS = setOf(".git", "node_modules", "build", ".gradle", ".idea", "__pycache__", ".cxx")
 
-        private const val GUEST_PATH =
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        private const val MAX_EXPORT_BYTES = 200L * 1024 * 1024
+
+        private const val GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         /** Runs in the guest before the real command, wiping the host environment. */
         private val CLEAN_ENV = listOf(
@@ -75,22 +128,21 @@ class SandboxManager(
             "PATH=$GUEST_PATH",
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
-            "SHELL=/bin/sh",
+            "DEBIAN_FRONTEND=noninteractive",
         )
     }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
         .build()
+
+    private val prefs = context.getSharedPreferences("noc-sandbox", Context.MODE_PRIVATE)
 
     /** Everything this feature owns lives under one directory, easy to wipe. */
     val sandboxDir: File = File(context.filesDir, "sandbox")
 
-    /** The Alpine tree. Never contains a bind of the phone's storage. */
-    val rootfs: File = File(sandboxDir, "alpine")
-
-    /** The only bridge outward: a folder the user and the agent can both see. */
+    /** The only two-way bridge: a folder the user and the agent can both see. */
     val shareDir: File = File(sandboxDir, "share")
 
     /** PRoot needs a host-side scratch directory for its link2symlink translations. */
@@ -99,24 +151,49 @@ class SandboxManager(
     private val _state = MutableStateFlow<SandboxState>(SandboxState.NotInstalled)
     val state: StateFlow<SandboxState> = _state.asStateFlow()
 
+    /** The image the tool and the terminal use unless they name another one. */
+    @Volatile
+    var active: SandboxImage = SandboxImage.entries.firstOrNull { it.id == prefs.getString("image", null) }
+        ?: SandboxImage.ALPINE
+        private set
+
+    fun selectImage(image: SandboxImage) {
+        active = image
+        prefs.edit().putString("image", image.id).apply()
+        refreshState()
+    }
+
     init {
         // A rootfs installed by an earlier run is ready without any setup work.
-        val marker = File(rootfs, MARKER)
-        if (marker.isFile && prootBinary() != null) {
-            _state.value = SandboxState.Ready(marker.readText().trim().ifBlank { ALPINE_VERSION })
+        refreshState()
+    }
+
+    private fun refreshState() {
+        val marker = File(rootfsOf(active), MARKER)
+        _state.value = if (marker.isFile && prootBinary() != null) {
+            SandboxState.Ready(marker.readText().trim().ifBlank { active.version })
+        } else {
+            SandboxState.NotInstalled
         }
     }
 
-    val isInstalled: Boolean
-        get() = File(rootfs, MARKER).isFile && prootBinary() != null
+    fun rootfsOf(image: SandboxImage): File = File(sandboxDir, image.id)
 
-    /** The Alpine release currently unpacked, or null. */
-    fun installedVersion(): String? =
-        File(rootfs, MARKER).takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null }
+    /** Root directory of the active image. */
+    val rootfs: File get() = rootfsOf(active)
 
-    /** Bytes occupied by the rootfs, for the settings page. */
-    fun diskUsageBytes(): Long = runCatching { sandboxDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
-        .getOrDefault(0L)
+    fun isInstalled(image: SandboxImage = active): Boolean =
+        File(rootfsOf(image), MARKER).isFile && prootBinary() != null
+
+    val isInstalled: Boolean get() = isInstalled(active)
+
+    fun installedVersion(image: SandboxImage = active): String? =
+        File(rootfsOf(image), MARKER).takeIf { it.isFile }?.readText()?.trim()?.ifBlank { null }
+
+    /** Bytes occupied by every installed image, for the settings page. */
+    fun diskUsageBytes(): Long = runCatching {
+        sandboxDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
 
     private fun guestArch(): String? = when {
         Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } -> "aarch64"
@@ -128,12 +205,17 @@ class SandboxManager(
 
     /**
      * Installs PRoot (through the app's Termux package manager) and unpacks the
-     * pinned Alpine minirootfs. Safe to call when everything is already there.
+     * chosen image. Safe to call when everything is already there.
      */
-    suspend fun install(onProgress: suspend (String) -> Unit = {}): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isInstalled) return@withContext Result.success(Unit)
+    suspend fun install(
+        image: SandboxImage = active,
+        onProgress: suspend (String) -> Unit = {},
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (isInstalled(image)) return@withContext Result.success(Unit)
         val arch = guestArch()
-            ?: return@withContext Result.failure(IllegalStateException("NOC sandbox needs an arm64-v8a or x86_64 device."))
+            ?: return@withContext Result.failure(IllegalStateException("NOC sandboxes need an arm64-v8a or x86_64 device."))
+        val archiveSpec = image.archives[arch]
+            ?: return@withContext Result.failure(IllegalStateException("No pinned ${image.label} image for $arch."))
 
         try {
             prootTmp.mkdirs()
@@ -150,54 +232,49 @@ class SandboxManager(
                 }
             }
 
-            val url = "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/$arch/alpine-minirootfs-$ALPINE_VERSION-$arch.tar.gz"
-            val expected = SHA256[arch] ?: return@withContext Result.failure(IllegalStateException("No pinned Alpine image for $arch."))
-            val archive = File(context.cacheDir, "alpine-$ALPINE_VERSION-$arch.tar.gz")
-
-            if (!archive.isFile || sha256(archive) != expected) {
-                _state.value = SandboxState.Installing("Downloading Alpine $ALPINE_VERSION…")
-                onProgress("Downloading Alpine $ALPINE_VERSION…")
+            val archive = File(context.cacheDir, "${image.id}-${image.version}-$arch.${archiveSpec.compression}")
+            if (!archive.isFile || sha256(archive) != archiveSpec.sha256) {
+                _state.value = SandboxState.Installing("Downloading ${image.label} (${image.sizeHint})…", 0)
+                onProgress("Downloading ${image.label}…")
                 archive.delete()
-                download(url, archive) { read, total ->
-                    val pct = if (total > 0) (read * 100 / total) else 0
-                    _state.value = SandboxState.Installing("Downloading Alpine $ALPINE_VERSION… $pct%")
+                download(archiveSpec.url, archive) { read, total ->
+                    val pct = if (total > 0) (read * 100 / total).toInt() else null
+                    _state.value = SandboxState.Installing("Downloading ${image.label} (${image.sizeHint})…", pct)
                 }
                 val actual = sha256(archive)
-                if (actual != expected) {
+                if (actual != archiveSpec.sha256) {
                     archive.delete()
-                    val reason = "Alpine image failed its checksum (expected ${expected.take(12)}…, got ${actual.take(12)}…)."
+                    val reason = "${image.label} image failed its checksum (expected ${archiveSpec.sha256.take(12)}…, got ${actual.take(12)}…)."
                     _state.value = SandboxState.Failed(reason)
                     return@withContext Result.failure(IllegalStateException(reason))
                 }
             }
 
-            _state.value = SandboxState.Installing("Unpacking the root filesystem…")
-            onProgress("Unpacking the root filesystem…")
-            val staging = File(sandboxDir, "alpine.new")
+            _state.value = SandboxState.Installing("Unpacking ${image.label}…")
+            onProgress("Unpacking ${image.label}…")
+            val staging = File(sandboxDir, "${image.id}.new")
             staging.deleteRecursively()
             staging.mkdirs()
-            extract(archive, staging)
+            extract(archive, staging, archiveSpec.compression)
 
-            File(staging, MARKER).writeText(ALPINE_VERSION)
-            File(staging, "etc/resolv.conf").apply {
-                parentFile?.mkdirs()
-                writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
-            }
-            File(staging, "etc/hosts").writeText(
-                "127.0.0.1 localhost localhost.localdomain\n::1 localhost\n10.0.2.3 host\n",
-            )
+            File(staging, MARKER).writeText(image.version)
+            File(staging, "etc").mkdirs()
+            File(staging, "etc/resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+            File(staging, "etc/hosts").writeText("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n10.0.2.3 host\n")
             File(staging, "root").mkdirs()
             File(staging, "tmp").apply { mkdirs(); Os.chmod(absolutePath, 511) }
             File(staging, "share").mkdirs()
+            File(staging, "work").mkdirs()
 
-            rootfs.deleteRecursively()
-            if (!staging.renameTo(rootfs)) {
-                // Some devices refuse a directory rename on internal storage; copy instead.
-                staging.copyRecursively(rootfs, overwrite = true)
+            val target = rootfsOf(image)
+            target.deleteRecursively()
+            if (!staging.renameTo(target)) {
+                staging.copyRecursively(target, overwrite = true)
                 staging.deleteRecursively()
             }
-            _state.value = SandboxState.Ready(ALPINE_VERSION)
-            onProgress("Sandbox ready — Alpine $ALPINE_VERSION")
+            // `state` always mirrors the active image, whichever one finished.
+            refreshState()
+            onProgress("${image.label} ready — ${image.version}")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.w(TAG, "install failed", e)
@@ -206,11 +283,11 @@ class SandboxManager(
         }
     }
 
-    /** Deletes the root filesystem. The shared folder survives on purpose. */
-    suspend fun reset() = withContext(Dispatchers.IO) {
-        rootfs.deleteRecursively()
-        File(sandboxDir, "alpine.new").deleteRecursively()
-        _state.value = SandboxState.NotInstalled
+    /** Deletes one image's root filesystem. The shared folder survives on purpose. */
+    suspend fun reset(image: SandboxImage = active) = withContext(Dispatchers.IO) {
+        rootfsOf(image).deleteRecursively()
+        File(sandboxDir, "${image.id}.new").deleteRecursively()
+        if (image == active) refreshState()
         Unit
     }
 
@@ -222,11 +299,12 @@ class SandboxManager(
         command: String,
         cwd: String = "/root",
         timeoutSeconds: Int = 120,
+        image: SandboxImage = active,
     ): SandboxRun = withContext(Dispatchers.IO) {
         val proot = prootBinary() ?: throw IllegalStateException("The sandbox is not installed yet.")
         val started = System.nanoTime()
         val process = try {
-            ProcessBuilder(argv(proot, listOf("/bin/sh", "-c", command), cwd))
+            ProcessBuilder(argv(proot, listOf("/bin/sh", "-c", command), cwd, image))
                 .directory(sandboxDir)
                 .apply { environment().putAll(hostEnvironment()) }
                 .start()
@@ -260,14 +338,50 @@ class SandboxManager(
         )
     }
 
+    /**
+     * Copies a project into the image's `/work` and returns the guest path.
+     * The sandbox then edits the copy: the phone's directory is never written
+     * by anything running inside PRoot. Build output and VCS data are skipped.
+     */
+    suspend fun exportProject(source: File, image: SandboxImage = active): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!source.isDirectory) return@withContext Result.failure(IllegalStateException("${source.name} is not a folder."))
+            if (!isInstalled(image)) return@withContext Result.failure(IllegalStateException("Install ${image.label} first."))
+            val dest = File(rootfsOf(image), "work/${source.name}")
+            dest.deleteRecursively()
+            var total = 0L
+            source.walkTopDown().forEach { file ->
+                val rel = file.relativeTo(source).path
+                if (rel.split('/').any { it in SKIP_DIRS }) return@forEach
+                if (file.isFile) {
+                    total += file.length()
+                    if (total > MAX_EXPORT_BYTES) throw IllegalStateException("Project is larger than 200 MB; export a subfolder instead.")
+                    val target = File(dest, rel)
+                    target.parentFile?.mkdirs()
+                    file.copyTo(target, overwrite = true)
+                } else {
+                    File(dest, rel).mkdirs()
+                }
+            }
+            Result.success("/work/${source.name}")
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /** The full PRoot command line, exposed so an interactive terminal can reuse it. */
-    fun argv(proot: File, guestCommand: List<String>, cwd: String = "/root"): List<String> {
+    fun argv(
+        proot: File,
+        guestCommand: List<String>,
+        cwd: String = "/root",
+        image: SandboxImage = active,
+    ): List<String> {
         val guestCwd = if (cwd.startsWith("/") && !cwd.contains("..")) cwd else "/root"
         val args = mutableListOf(
             "--kill-on-exit",
             "--link2symlink",
             "-0",
-            "-r", rootfs.absolutePath,
+            "-r", rootfsOf(image).absolutePath,
             "-b", "/dev:/dev",
             "-b", "/proc:/proc",
             "-b", "/sys:/sys",
@@ -307,7 +421,7 @@ class SandboxManager(
             dest.parentFile?.mkdirs()
             FileOutputStream(dest).use { sink ->
                 response.body?.byteStream()?.use { input ->
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(256 * 1024)
                     var read = 0L
                     var lastTick = 0L
                     while (true) {
@@ -315,7 +429,7 @@ class SandboxManager(
                         if (n < 0) break
                         sink.write(buffer, 0, n)
                         read += n
-                        if (read - lastTick > 512 * 1024) {
+                        if (read - lastTick > 2L * 1024 * 1024) {
                             lastTick = read
                             onProgress(read, total)
                         }
@@ -329,7 +443,7 @@ class SandboxManager(
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
+            val buffer = ByteArray(256 * 1024)
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
@@ -339,23 +453,29 @@ class SandboxManager(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Unpacks an Alpine minirootfs, preserving symlinks, hard links and modes. */
-    private fun extract(archive: File, target: File) {
+    /** Unpacks a rootfs, preserving symlinks, hard links and modes. */
+    private fun extract(archive: File, target: File, compression: String) {
         val root = target.canonicalFile
-        GzipCompressorInputStream(archive.inputStream().buffered()).use { gzip ->
-            TarArchiveInputStream(gzip).use { tar ->
+        val raw = archive.inputStream().buffered()
+        val decompressed: InputStream = when (compression) {
+            "gz" -> GzipCompressorInputStream(raw)
+            "xz" -> XZCompressorInputStream(raw)
+            else -> raw
+        }
+        decompressed.use { stream ->
+            TarArchiveInputStream(stream).use { tar ->
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
-                    val name = entry.name.trimStart('/')
-                    if (name.isBlank() || name == "dev" || name.startsWith("dev/")) continue
+                    val name = entry.name.removePrefix("./").trimStart('/')
+                    if (name.isBlank()) continue
+                    if (name == "dev" || name.startsWith("dev/")) continue
                     val file = File(root, name)
                     val canonical = try {
                         file.canonicalFile
                     } catch (_: Exception) {
                         continue
                     }
-                    if (!canonical.path.startsWith(root.path + File.separator)) continue
-                    // The rootfs ships device nodes; PRoot supplies /dev from the host.
+                    if (canonical.path != root.path && !canonical.path.startsWith(root.path + File.separator)) continue
                     if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO) continue
 
                     when {
@@ -367,7 +487,7 @@ class SandboxManager(
                                 .onFailure { Log.d(TAG, "symlink ${entry.name} -> ${entry.linkName} failed: ${it.message}") }
                         }
                         entry.isLink -> {
-                            val source = File(root, entry.linkName.trimStart('/')).canonicalFile
+                            val source = File(root, entry.linkName.removePrefix("./").trimStart('/')).canonicalFile
                             canonical.parentFile?.mkdirs()
                             canonical.delete()
                             runCatching { Os.link(source.absolutePath, canonical.absolutePath) }
@@ -382,7 +502,6 @@ class SandboxManager(
             }
         }
     }
-
 }
 
 /** Drains a process stream into a builder without holding the pipe shut. */

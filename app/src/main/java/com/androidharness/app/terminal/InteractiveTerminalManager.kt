@@ -86,7 +86,7 @@ class InteractiveTerminalManager(
     private fun launchSpec(): Launch {
         sandbox?.takeIf { sandboxMode.value && it.isInstalled }?.let { box ->
             val proot = box.prootExecutable() ?: return@let
-            val argv = box.argv(proot, listOf("/bin/sh", "-l"), "/root")
+            val argv = box.argv(proot, listOf(box.active.loginShell, "-l"), "/root")
             return Launch("sandbox", argv.first(), argv, box.hostEnvironment())
         }
         val env = LinkedHashMap(linuxEnv.processEnv())

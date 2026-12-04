@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.AppContainer
+import com.androidharness.app.sandbox.SandboxImage
 import com.androidharness.app.sandbox.SandboxState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,12 +42,13 @@ import kotlinx.coroutines.withContext
 internal fun SandboxCard(container: AppContainer) {
     val state by container.sandbox.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var command by remember { mutableStateOf("cat /etc/alpine-release && uname -m") }
+    var image by remember { mutableStateOf(container.sandbox.active) }
+    var command by remember { mutableStateOf("cat /etc/os-release | head -2 && uname -m") }
     var output by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var sizeText by remember { mutableStateOf("") }
 
-    LaunchedEffect(state) {
+    LaunchedEffect(state, image) {
         sizeText = if (state is SandboxState.Ready) {
             withContext(Dispatchers.IO) {
                 val bytes = container.sandbox.diskUsageBytes()
@@ -73,20 +76,35 @@ internal fun SandboxCard(container: AppContainer) {
                 Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Alpine " + com.androidharness.app.sandbox.SandboxManager.ALPINE_VERSION, style = MaterialTheme.typography.titleMedium)
+                Text("Your own Linux, cut off from the phone", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A separate Linux root filesystem, entered through PRoot. It cannot read /sdcard, " +
-                        "your other apps or Android system paths — only /dev, /proc, /sys and the shared folder at " +
-                        "sandbox/share are visible. Install packages inside it with apk; nothing leaks into the phone.",
+                    "A separate root filesystem entered through PRoot. It cannot read /sdcard, your other " +
+                        "apps or Android system paths — only /dev, /proc, /sys, the shared folder at sandbox/share " +
+                        "and project copies in /work are visible. Install packages inside it with apk (Alpine) or " +
+                        "apt-get (Debian); nothing leaks into the phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SandboxImage.entries.forEach { candidate ->
+                        FilterChip(
+                            selected = image == candidate,
+                            onClick = {
+                                image = candidate
+                                container.sandbox.selectImage(candidate)
+                            },
+                            label = { Text(candidate.label) },
+                        )
+                    }
+                }
+
                 val status = when (val s = state) {
-                    is SandboxState.Ready -> "Ready · Alpine ${s.version}$sizeText"
-                    is SandboxState.Installing -> s.step
+                    is SandboxState.Ready -> "Ready · ${image.label} ${s.version}$sizeText"
+                    is SandboxState.Installing ->
+                        s.percent?.let { "${s.step} $it%" } ?: s.step
                     is SandboxState.Failed -> "Failed: ${s.message}"
-                    SandboxState.NotInstalled -> "Not installed"
+                    SandboxState.NotInstalled -> "Not installed (${image.sizeHint})"
                 }
                 Text(status, style = MaterialTheme.typography.labelLarge)
 
@@ -96,7 +114,7 @@ internal fun SandboxCard(container: AppContainer) {
                         onClick = {
                             busy = true
                             scope.launch {
-                                val result = container.sandbox.install()
+                                val result = container.sandbox.install(image)
                                 if (result.isFailure) {
                                     output = result.exceptionOrNull()?.message ?: "Install failed."
                                 }
@@ -110,8 +128,8 @@ internal fun SandboxCard(container: AppContainer) {
                         onClick = {
                             busy = true
                             scope.launch {
-                                container.sandbox.reset()
-                                output = "Sandbox removed. The shared folder was kept."
+                                container.sandbox.reset(image)
+                                output = "${image.label} removed. The shared folder was kept."
                                 busy = false
                             }
                         },
@@ -134,7 +152,7 @@ internal fun SandboxCard(container: AppContainer) {
                         onClick = {
                             busy = true
                             scope.launch {
-                                val run = container.sandbox.exec(command, timeoutSeconds = 120)
+                                val run = container.sandbox.exec(command, timeoutSeconds = 180, image = image)
                                 output = buildString {
                                     appendLine("\$ $command")
                                     appendLine("exit ${run.exitCode} · %.1fs".format(run.seconds))
