@@ -82,7 +82,7 @@ enum class SandboxImage(
         label = "Debian 12",
         version = "bookworm",
         loginShell = "/bin/bash",
-        shellBinary = "/bin/dash",
+        shellBinary = "/usr/bin/dash",
         shellArgs = listOf("-c"),
         sizeHint = "≈95 MB download",
         archives = mapOf(
