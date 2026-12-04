@@ -839,6 +839,7 @@ private fun TerminalSection(
     }
     SettingsAnchor(R.string.build_tools_card_title) { AndroidBuildToolsRow(container, appShellOk) }
     SandboxCard(container)
+    SecretsCard(container)
     SettingsDisclosure(Icons.Rounded.Shield, stringResource(R.string.settings_device_advanced), stringResource(R.string.settings_device_advanced_summary),
         anchors = setOf(R.string.settings_root_title)) {
         RootAccessSection(container)

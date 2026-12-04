@@ -141,4 +141,16 @@ object SecretRedactor {
         }
         return out
     }
+
+    /**
+     * Same rules, plus the literal values of the user's environment secrets:
+     * a model that runs `env` must not learn what the app injected for it.
+     */
+    fun redact(text: String, secrets: Collection<String>): String {
+        var out = redact(text)
+        for (value in secrets) {
+            if (value.length >= 4) out = out.replace(value, "[redacted]")
+        }
+        return out
+    }
 }

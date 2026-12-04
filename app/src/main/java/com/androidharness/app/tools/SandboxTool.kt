@@ -83,6 +83,7 @@ class SandboxTool(
         }
 
         val run = sandbox.exec(command, cwd = cwd, timeoutSeconds = timeout, image = image)
+        val available = sandbox.secretNames()
         val body = buildString {
             appendLine("exit code: ${run.exitCode}  (${"%.1f".format(run.seconds)}s, tier: sandbox · ${image.label})")
             appendLine("--- stdout ---")
@@ -91,10 +92,17 @@ class SandboxTool(
                 appendLine("--- stderr ---")
                 appendLine(run.stderr.trimEnd())
             }
+            if (available.isNotEmpty()) {
+                appendLine("--- environment ---")
+                appendLine("set by the user (values hidden): " + available.joinToString(", "))
+            }
         }
-        val truncated = if (body.length > SANDBOX_MAX_OUTPUT) {
-            body.take(SANDBOX_MAX_OUTPUT) + "\n… output truncated at $SANDBOX_MAX_OUTPUT characters."
-        } else body
+        // Secrets are injected into the process, so a command that prints `env`
+        // must not teach the model what they are.
+        val redacted = SecretRedactor.redact(body, sandbox.secretValues())
+        val truncated = if (redacted.length > SANDBOX_MAX_OUTPUT) {
+            redacted.take(SANDBOX_MAX_OUTPUT) + "\n… output truncated at $SANDBOX_MAX_OUTPUT characters."
+        } else redacted
         ToolResult(ok = run.exitCode == 0 && !run.timedOut, output = truncated)
     }
 }

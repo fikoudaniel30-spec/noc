@@ -344,8 +344,11 @@ class AppContainer(val appContext: Context) {
     )
     val browser = com.androidharness.app.browser.BrowserController(appContext, images)
 
-    /** NOC's isolated Alpine sandbox: a separate rootfs entered through PRoot. */
-    val sandbox = com.androidharness.app.sandbox.SandboxManager(appContext, linuxEnv)
+    /** User-stored environment secrets: usable inside the sandbox, never shown to the model. */
+    val secrets = com.androidharness.app.data.env.SecretsStore(appContext)
+
+    /** NOC's isolated Linux sandbox: a separate rootfs entered through PRoot. */
+    val sandbox = com.androidharness.app.sandbox.SandboxManager(appContext, linuxEnv, secrets)
 
     val registry = ToolRegistry.default(
         fetchClient, todoStore, backgroundProcesses, linuxEnv, shizuku, shellRouter, skills, codeGraph,

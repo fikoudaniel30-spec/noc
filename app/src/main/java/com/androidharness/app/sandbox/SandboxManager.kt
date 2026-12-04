@@ -106,6 +106,7 @@ enum class SandboxImage(
 class SandboxManager(
     private val context: Context,
     private val linuxEnv: LinuxEnvironmentManager,
+    private val secrets: com.androidharness.app.data.env.SecretsStore? = null,
 ) {
     companion object {
         private const val TAG = "NocSandbox"
@@ -389,11 +390,19 @@ class SandboxManager(
             "-w", guestCwd,
         )
         args += CLEAN_ENV
+        // User-stored secrets: usable by the command, never shown to the model.
+        secrets?.snapshot()?.forEach { (name, value) -> args += "$name=$value" }
         args += guestCommand
         val linker = linuxEnv.linkerPath()
         return if (linker != null) listOf(linker, proot.absolutePath) + args
         else listOf(proot.absolutePath) + args
     }
+
+    /** Names of the user's environment secrets, for the agent to know what exists. */
+    fun secretNames(): List<String> = secrets?.names().orEmpty()
+
+    /** Values only for the redactor; never put these in a prompt or a file. */
+    fun secretValues(): Collection<String> = secrets?.snapshot()?.values.orEmpty()
 
     /** The environment PRoot itself needs on the host side (not the guest's). */
     fun hostEnvironment(): Map<String, String> = buildHostEnv()
