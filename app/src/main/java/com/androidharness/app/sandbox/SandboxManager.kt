@@ -51,6 +51,10 @@ enum class SandboxImage(
     val label: String,
     val version: String,
     val loginShell: String,
+    /** Real ELF binary used for the first exec; /bin/sh and /usr/bin/env are symlinks. */
+    val shellBinary: String,
+    /** Arguments appended before the command, e.g. ["sh", "-c"] for busybox. */
+    val shellArgs: List<String>,
     val sizeHint: String,
     val archives: Map<String, SandboxArchive>,
 ) {
@@ -59,6 +63,8 @@ enum class SandboxImage(
         label = "Alpine",
         version = "3.22.8",
         loginShell = "/bin/sh",
+        shellBinary = "/bin/busybox",
+        shellArgs = listOf("sh", "-c"),
         sizeHint = "≈4 MB download",
         archives = mapOf(
             "aarch64" to SandboxArchive(
@@ -76,6 +82,8 @@ enum class SandboxImage(
         label = "Debian 12",
         version = "bookworm",
         loginShell = "/bin/bash",
+        shellBinary = "/bin/dash",
+        shellArgs = listOf("-c"),
         sizeHint = "≈95 MB download",
         archives = mapOf(
             "aarch64" to SandboxArchive(
@@ -120,16 +128,17 @@ class SandboxManager(
 
         private const val MAX_EXPORT_BYTES = 200L * 1024 * 1024
 
+        private val SECRET_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
         private const val GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-        /** Runs in the guest before the real command, wiping the host environment. */
-        private val CLEAN_ENV = listOf(
-            "/usr/bin/env", "-i",
-            "HOME=/root",
-            "PATH=$GUEST_PATH",
-            "TERM=xterm-256color",
-            "LANG=C.UTF-8",
-            "DEBIAN_FRONTEND=noninteractive",
+        /** What the guest sees. Nothing from the phone's environment leaks in. */
+        private val GUEST_ENV = mapOf(
+            "HOME" to "/root",
+            "PATH" to GUEST_PATH,
+            "TERM" to "xterm-256color",
+            "LANG" to "C.UTF-8",
+            "DEBIAN_FRONTEND" to "noninteractive",
         )
     }
 
@@ -341,7 +350,7 @@ class SandboxManager(
         val proot = prootBinary() ?: throw IllegalStateException("The sandbox is not installed yet.")
         val started = System.nanoTime()
         val process = try {
-            ProcessBuilder(argv(proot, listOf("/bin/sh", "-c", command), cwd, image))
+            ProcessBuilder(argv(proot, shellCommand(image, command), cwd, image))
                 .directory(sandboxDir)
                 .apply { environment().putAll(hostEnvironment()) }
                 .start()
@@ -425,9 +434,6 @@ class SandboxManager(
             "-b", "${shareDir.absolutePath}:/share",
             "-w", guestCwd,
         )
-        args += CLEAN_ENV
-        // User-stored secrets: usable by the command, never shown to the model.
-        secrets?.snapshot()?.forEach { (name, value) -> args += "$name=$value" }
         args += guestCommand
         val linker = linuxEnv.linkerPath()
         return if (linker != null) listOf(linker, proot.absolutePath) + args
@@ -440,22 +446,40 @@ class SandboxManager(
     /** Values only for the redactor; never put these in a prompt or a file. */
     fun secretValues(): Collection<String> = secrets?.snapshot()?.values.orEmpty()
 
-    /** The environment PRoot itself needs on the host side (not the guest's). */
+    /**
+     * The environment PRoot itself needs on the host side plus exactly what the
+     * guest should see. Passed to ProcessBuilder, never through `/usr/bin/env`:
+     * that binary is a symlink in both images and PRoot's first exec does not
+     * always resolve it.
+     */
     fun hostEnvironment(): Map<String, String> = buildHostEnv()
+
+    /** Variables injected into the guest, secrets included. */
+    fun guestEnvironment(): Map<String, String> = buildMap {
+        putAll(GUEST_ENV)
+        secrets?.snapshot()?.forEach { (name, value) -> if (SECRET_NAME.matches(name)) put(name, value) }
+    }
+
+    /** Executable + arguments that run a shell command inside the image. */
+    fun shellCommand(image: SandboxImage, command: String): List<String> =
+        listOf(image.shellBinary) + image.shellArgs + listOf(command)
+
+    /** Interactive login shell for the PTY, again on a real binary. */
+    fun loginCommand(image: SandboxImage): List<String> =
+        listOf(image.shellBinary) + image.shellArgs.dropLast(1) + "-l"
 
     /** The PRoot binary, once installed. */
     fun prootExecutable(): File? = prootBinary()
 
-    private fun buildHostEnv(): Map<String, String> = LinkedHashMap(linuxEnv.processEnv()).apply {
-        // Termux's LD_PRELOAD shim rewrites interpreter paths for its own prefix;
-        // wrapping PRoot with it would rewrite the guest's binaries too.
-        remove("LD_PRELOAD")
-        remove("BASH_ENV")
+    private fun buildHostEnv(): Map<String, String> = buildMap {
+        // PRoot itself is a Termux binary: it needs the prefix libraries, and
+        // nothing else from the phone's environment.
+        linuxEnv.processEnv()["LD_LIBRARY_PATH"]?.let { put("LD_LIBRARY_PATH", it) }
         put("PROOT_TMP_DIR", prootTmp.absolutePath)
         // Android's seccomp filter rejects some of PRoot's accelerations on a few
         // kernels; the slow path always works.
-        putIfAbsent("PROOT_NO_SECCOMP", "1")
-        remove("HOME")
+        put("PROOT_NO_SECCOMP", "1")
+        putAll(guestEnvironment())
     }
 
     private fun download(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
