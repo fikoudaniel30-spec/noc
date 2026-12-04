@@ -1,0 +1,75 @@
+name: NOC debug build
+
+# Builds NOC's debug APK on every push to main (app/ changes) or on demand,
+# uploads it as a workflow artifact and publishes it as a release tagged
+# noc-<run number>. The debug package id is dev.lord8mysteries.noc.debug, so it
+# installs next to the original AndroidHarness.
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - ".github/workflows/noc-build.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: noc-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (caching)
+        uses: gradle/actions/setup-gradle@v6
+
+      # The runner image does not carry the NDK version pinned in
+      # app/build.gradle.kts, and AGP refuses to configure without it.
+      - name: Install pinned NDK
+        run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
+
+      - name: Install Vulkan shader compiler
+        run: sudo apt-get update && sudo apt-get install -y glslc
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: noc-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="noc-${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" app/build/outputs/apk/debug/app-debug.apk --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" \
+              app/build/outputs/apk/debug/app-debug.apk \
+              --title "NOC ${GITHUB_RUN_NUMBER}" \
+              --notes "Automatic debug build of NOC 0.1.0 (commit ${GITHUB_SHA::7}). Package: dev.lord8mysteries.noc.debug." \
+              --repo "$GITHUB_REPOSITORY"
+          fi

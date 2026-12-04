@@ -343,6 +343,10 @@ class AppContainer(val appContext: Context) {
         },
     )
     val browser = com.androidharness.app.browser.BrowserController(appContext, images)
+
+    /** NOC's isolated Alpine sandbox: a separate rootfs entered through PRoot. */
+    val sandbox = com.androidharness.app.sandbox.SandboxManager(appContext, linuxEnv)
+
     val registry = ToolRegistry.default(
         fetchClient, todoStore, backgroundProcesses, linuxEnv, shizuku, shellRouter, skills, codeGraph,
         imageStore = images,
@@ -362,6 +366,7 @@ class AppContainer(val appContext: Context) {
         sessionMessages = { sessions.messages(it) },
         appSettings = settings,
         plugins = pluginManager,
+        sandbox = sandbox,
         // Declared below; resolved on each call, after construction.
         automations = com.androidharness.app.tools.AutomationToolHost(
             target = { sid ->

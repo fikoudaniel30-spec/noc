@@ -838,6 +838,7 @@ private fun TerminalSection(
     }
     }
     SettingsAnchor(R.string.build_tools_card_title) { AndroidBuildToolsRow(container, appShellOk) }
+    SandboxCard(container)
     SettingsDisclosure(Icons.Rounded.Shield, stringResource(R.string.settings_device_advanced), stringResource(R.string.settings_device_advanced_summary),
         anchors = setOf(R.string.settings_root_title)) {
         RootAccessSection(container)
@@ -2811,9 +2812,9 @@ private fun UpdatesCard(container: AppContainer) {
 // About
 // ---------------------------------------------------------------------------
 
-private const val AUTHOR_URL = "https://github.com/Sanuu7"
-private const val REPO_URL = "https://github.com/Sanuu7/AndroidHarness"
-private const val LICENSE_URL = "https://github.com/Sanuu7/AndroidHarness/blob/main/LICENSE"
+private const val AUTHOR_URL = "https://github.com/fikoudaniel30-spec"
+private const val REPO_URL = "https://github.com/fikoudaniel30-spec/noc"
+private const val LICENSE_URL = "https://github.com/fikoudaniel30-spec/noc/blob/main/LICENSE"
 
 /** Installed version, shared by the About page and the update card. */
 private fun appVersionLabel(context: Context): String = runCatching {
@@ -2825,6 +2826,8 @@ private data class Credit(val name: String, val role: String, val url: String)
 
 private val BUILT_WITH = listOf(
     Credit("Termux", "Linux packages and shell tooling", "https://github.com/termux"),
+    Credit("PRoot", "Fake-root runtime behind the isolated sandbox", "https://github.com/proot-me/proot"),
+    Credit("Alpine Linux", "The musl root filesystem NOC runs its commands in", "https://alpinelinux.org"),
     Credit("Shizuku", "Elevated shell access without root", "https://github.com/RikkaApps/Shizuku"),
     Credit("Shevery", "Compatible privileged shell provider", "https://github.com/HmnDev-Tech/shevery"),
     Credit("Dhizuku API", "Device Owner permission sharing · MIT", "https://github.com/iamr0s/Dhizuku-API"),
@@ -2835,6 +2838,8 @@ private val BUILT_WITH = listOf(
 )
 
 private val INSPIRED_BY = listOf(
+    Credit("AndroidHarness", "The app NOC is forked from · MIT", "https://github.com/Sanuu7/AndroidHarness"),
+    Credit("OpenMinis", "On-device agent design and feature set", "https://github.com/OpenMinis/OpenMinis"),
     Credit("Hermes Agent", "Agent loop and scheduled runs", "https://github.com/NousResearch/hermes-agent"),
     Credit("Aider", "Repo map and edit workflow", "https://github.com/Aider-AI/aider"),
     Credit("pi (ohmypi)", "Terminal agent design", "https://github.com/earendil-works/pi"),
@@ -2863,7 +2868,7 @@ private fun AboutSection(container: AppContainer) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HarnessMark(size = 58.dp)
-            Text("AndroidHarness", style = MaterialTheme.typography.titleLarge)
+            Text("NOC", style = MaterialTheme.typography.titleLarge)
             Text(
                 uiContext.getString(R.string.ui_a_coding_agent_that_lives_on_your),
                 style = MaterialTheme.typography.bodyMedium,
@@ -2885,8 +2890,8 @@ private fun AboutSection(container: AppContainer) {
     SettingsPanel(Modifier.fillMaxWidth()) {
         SettingsRow(
             leading = { GitHubMark() },
-            title = "Sanuu",
-            subtitle = "github.com/Sanuu7",
+            title = "Lord8Mysteries",
+            subtitle = "github.com/fikoudaniel30-spec",
             onClick = { open(AUTHOR_URL) },
             divider = true,
             trailing = { ExternalLinkIcon() },
@@ -2896,7 +2901,7 @@ private fun AboutSection(container: AppContainer) {
                 Icon(Icons.Rounded.Code, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
             },
             title = stringResource(R.string.settings_about_source),
-            subtitle = "github.com/Sanuu7/AndroidHarness",
+            subtitle = "github.com/fikoudaniel30-spec/noc",
             onClick = { open(REPO_URL) },
             trailing = { ExternalLinkIcon() },
         )
