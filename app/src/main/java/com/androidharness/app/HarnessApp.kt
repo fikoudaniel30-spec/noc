@@ -240,8 +240,14 @@ class AppContainer(val appContext: Context) {
     val todoStore = TodoStore()
     val repoMap = com.androidharness.app.repomap.RepoMapCache()
     private val fetchClient = OkHttpClient()
+    /** User-stored environment secrets: usable inside the sandbox and the app shell, never shown. */
+    val secrets = com.androidharness.app.data.env.SecretsStore(appContext)
     val linuxEnv =
-        com.androidharness.app.data.env.LinuxEnvironmentManager(appContext) { keys.githubToken() }
+        com.androidharness.app.data.env.LinuxEnvironmentManager(
+            appContext,
+            githubTokenProvider = { keys.githubToken() },
+            secretsProvider = { secrets.snapshot() },
+        )
     val wirelessAdb = com.androidharness.app.data.env.adb.WirelessAdbManager(appContext)
     val shizuku = com.androidharness.app.data.env.ShizukuManager(appContext, wireless = wirelessAdb)
     val dhizuku = com.androidharness.app.data.env.DhizukuManager(appContext)
@@ -344,11 +350,11 @@ class AppContainer(val appContext: Context) {
     )
     val browser = com.androidharness.app.browser.BrowserController(appContext, images)
 
-    /** User-stored environment secrets: usable inside the sandbox, never shown to the model. */
-    val secrets = com.androidharness.app.data.env.SecretsStore(appContext)
-
     /** NOC's isolated Linux sandbox: a separate rootfs entered through PRoot. */
     val sandbox = com.androidharness.app.sandbox.SandboxManager(appContext, linuxEnv, secrets)
+
+    /** Optional full desktop (XFCE + Firefox) running inside the Debian image. */
+    val desktop = com.androidharness.app.desktop.LinuxDesktop(appContext, sandbox)
 
     val registry = ToolRegistry.default(
         fetchClient, todoStore, backgroundProcesses, linuxEnv, shizuku, shellRouter, skills, codeGraph,

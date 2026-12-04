@@ -117,7 +117,10 @@ class ShellTool(
             if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated())).append('\n')
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated())).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
-            ToolResult(ok = !res.timedOut && res.exitCode == 0 && !hasSymlinkError, output = sb.toString().trimEnd())
+            // The user's stored secrets live in this shell's environment; anything
+            // printed back to the model is scrubbed first.
+            val safe = SecretRedactor.redact(sb.toString(), linuxEnv.secretValues())
+            ToolResult(ok = !res.timedOut && res.exitCode == 0 && !hasSymlinkError, output = safe.trimEnd())
         }
 
     private fun String.truncated(): String =

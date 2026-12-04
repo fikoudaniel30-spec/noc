@@ -184,8 +184,6 @@ internal fun ChatEmptyState(
                         Spacer(Modifier.height(16.dp))
                         agentSetup()
                     }
-                    Spacer(Modifier.height(12.dp))
-                    ChatSupportLinks()
                 }
             }
         }
@@ -446,7 +444,6 @@ private fun ChatSupportLinks() {
         }
     }
     Column(Modifier.fillMaxWidth().widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        DonationFundingNotice()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
             SupportChip(
                 painterResource(R.drawable.ic_buy_me_a_coffee), Color(0xFFFFDD00), null,

@@ -64,13 +64,13 @@ internal fun SecretsCard(container: AppContainer) {
                     "Values are encrypted with the Android Keystore, injected into every sandbox command " +
                         "as environment variables, and stripped from tool output. The agent sees the names " +
                         "only, so it can run `curl -H \"Authorization: Bearer \$MY_TOKEN\"` without ever " +
-                        "knowing the token. They are not shared with the phone-side shell.",
+                        "knowing the token. They are injected into both the sandbox and the phone-side shell.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 if (names.isEmpty()) {
-                    Text("No variable yet.", style = MaterialTheme.typography.bodySmall)
+                    Text("No variable yet. Add as many as you need: tokens, API keys, hostnames.", style = MaterialTheme.typography.bodySmall)
                 } else {
                     names.forEachIndexed { index, name ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -97,7 +97,7 @@ internal fun SecretsCard(container: AppContainer) {
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '_' } },
-                    label = { Text("Name (e.g. GITHUB_TOKEN)") },
+                    label = { Text("Name — any variable, e.g. OPENAI_API_KEY") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

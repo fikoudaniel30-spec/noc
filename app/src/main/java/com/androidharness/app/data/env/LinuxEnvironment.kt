@@ -302,6 +302,8 @@ class LinuxEnvironmentManager(
     private val packageHttpClient: OkHttpClient? = null,
     /** Master GitHub token from the app's encrypted settings (never stored in the prefix). */
     private val githubTokenProvider: () -> String? = { null },
+    /** User-stored environment secrets, injected into every shell this manager spawns. */
+    private val secretsProvider: () -> Map<String, String> = { emptyMap() },
 ) {
 
     val prefix: File = File(context.filesDir, "linux")
@@ -980,7 +982,7 @@ class LinuxEnvironmentManager(
     }
 
     /** Environment for spawned processes (PATH/LD_LIBRARY_PATH/HOME/…). */
-    fun processEnv(): Map<String, String> = buildMap {
+    private fun baseEnv(): Map<String, String> = buildMap {
         val javaHome = AndroidBuildToolchain.javaHome(prefix, prefix.absolutePath)
         val javaPath = javaHome?.let { ":$it/bin" }.orEmpty()
         put("PATH", "${prefix.absolutePath}/bin:${prefix.absolutePath}/bin/applets$javaPath:/system/bin:/system/xbin:/vendor/bin")
@@ -1041,6 +1043,23 @@ class LinuxEnvironmentManager(
         // tmpProcessEnv exports the shared tmp scratch instead.
         put("HARNESS_SCRATCH", appPrivateScratch.absolutePath)
     }
+
+    /**
+     * The shell environment plus the user's stored secrets. They are meant to be
+     * *used* (curl -H, tokens in scripts), not printed: the tools that format
+     * this output redact the literal values.
+     */
+    fun processEnv(): Map<String, String> = buildMap {
+        putAll(baseEnv())
+        secretsProvider().forEach { (name, value) ->
+            if (SECRET_NAME.matches(name)) put(name, value)
+        }
+    }
+
+    /** Literal secret values, for redacting command output. */
+    fun secretValues(): Collection<String> = secretsProvider().values
+
+    private val SECRET_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     // ------------------------------------------------------------------
     // Bug 2 fix: exec-capable scratch dirs
