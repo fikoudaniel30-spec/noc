@@ -286,6 +286,16 @@ class SandboxManager(
 
             File(staging, MARKER).writeText(image.version)
             File(staging, "etc").mkdirs()
+            // Debian ships /etc/resolv.conf as a symlink into /run/systemd/resolve/…
+            // Writing through it fails with ENOENT because that target does not exist
+            // on Android: delete the link itself (delete() never follows it) and write
+            // a regular file in its place. Alpine has no such file, so this is a no-op.
+            for (name in listOf("etc/resolv.conf", "etc/hosts")) {
+                val file = File(staging, name)
+                if (file.delete() || !file.exists()) {
+                    // deleted the link, or nothing was there
+                }
+            }
             File(staging, "etc/resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
             File(staging, "etc/hosts").writeText("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n10.0.2.3 host\n")
             File(staging, "root").mkdirs()
