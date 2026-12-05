@@ -222,7 +222,28 @@ class SandboxManager(
      * exec, so [launcherPrefix] starts this ELF through linker64 with argv[0]
      * explicitly set to the ELF path.
      */
-    private fun prootBinary(): File? = File(linuxEnv.prefix, "bin/proot").takeIf { it.isFile }
+    /**
+     * PRoot copied out of the APK. The build that `pkg install proot` provides
+     * (5.1.107) cannot execve a guest program on Android 15: every attempt
+     * returns EACCES, so neither image would ever start. The static 5.4.0 build
+     * from Alpine runs them, so it ships with the app and is preferred whenever
+     * it is present.
+     */
+    private fun bundledProot(): File = File(sandboxDir, "bin/proot")
+
+    private fun ensureBundledProot(): File? = runCatching {
+        val target = bundledProot()
+        if (target.isFile && target.length() > 0) return@runCatching target
+        val arch = guestArch() ?: return@runCatching null
+        val bytes = context.assets.open("sandbox/proot-$arch").use { it.readBytes() }
+        target.parentFile?.mkdirs()
+        target.writeBytes(bytes)
+        target.setExecutable(true, false)
+        target
+    }.getOrNull()
+
+    private fun prootBinary(): File? =
+        bundledProot().takeIf { it.isFile } ?: File(linuxEnv.prefix, "bin/proot").takeIf { it.isFile }
 
     /** App-private source path, retained for diagnostics and package repair. */
     private fun sourceProot(): File = File(linuxEnv.prefix, "bin/proot")
@@ -267,7 +288,7 @@ class SandboxManager(
             prootTmp.mkdirs()
             shareDir.mkdirs()
 
-            if (prootBinary() == null) {
+            if (ensureBundledProot() == null && prootBinary() == null) {
                 _state.value = SandboxState.Installing("Installing PRoot…")
                 onProgress("Installing PRoot…")
                 val proot = linuxEnv.install(listOf("proot"), requester = "NOC sandbox")
@@ -384,7 +405,8 @@ class SandboxManager(
         timeoutSeconds: Int,
         image: SandboxImage,
     ): SandboxRun = withContext(Dispatchers.IO) {
-        val proot = prootBinary() ?: throw IllegalStateException("The sandbox is not installed yet.")
+        val proot = ensureBundledProot() ?: prootBinary()
+            ?: throw IllegalStateException("The sandbox is not installed yet.")
         // Installs made before the launcher was calibrated get one probe here.
         if (prefs.getString("launcher", null) == null) calibrateLauncher(proot)
         val started = System.nanoTime()
@@ -484,6 +506,14 @@ class SandboxManager(
      * remembered; this reads that answer back instead of assuming one.
      */
     private fun launcherPrefix(proot: File): List<String> {
+        // The bundled PRoot is a static ELF: Android's loader cannot start it, so
+        // a direct exec is the only usable form, and only a build targeting 28 or
+        // lower is allowed to perform one.
+        if (proot.absolutePath == bundledProot().absolutePath &&
+            context.applicationInfo.targetSdkVersion < 30
+        ) {
+            return listOf(proot.absolutePath)
+        }
         val linker = linuxEnv.linkerPath()
         return when (prefs.getString("launcher", null)) {
             // Only permitted when the app targets API 28 or lower.
