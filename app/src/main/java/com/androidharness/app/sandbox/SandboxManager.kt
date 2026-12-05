@@ -637,9 +637,9 @@ class SandboxManager(
         // nothing else from the phone's environment.
         linuxEnv.processEnv()["LD_LIBRARY_PATH"]?.let { put("LD_LIBRARY_PATH", it) }
         put("PROOT_TMP_DIR", prootTmp.absolutePath)
-        // Android's seccomp filter rejects some of PRoot's accelerations on a few
-        // kernels; the slow path always works.
-        put("PROOT_NO_SECCOMP", "1")
+        // PROOT_NO_SECCOMP is deliberately not set: on Android 15 with the 5.4.0
+        // build, the slow ptrace-only path kills the guest with SIGSYS as soon as
+        // it executes a second program, while the seccomp-accelerated path runs it.
         putAll(guestEnvironment())
     }
 
