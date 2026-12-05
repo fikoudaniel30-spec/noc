@@ -1,1 +1,28 @@
-cGFja2FnZSBjb20uYW5kcm9pZGhhcm5lc3MuYXBwLmdpdGh1YgoKaW1wb3J0IGFuZHJvaWQuY29udGVudC5Db250ZXh0CgovKioKICogVGhlIEdpdEh1YiBPQXV0aCBDbGllbnQgSUQgdXNlZCBmb3IgRGV2aWNlIEZsb3cgc2lnbi1pbi4KICoKICogQSBDbGllbnQgSUQgaXMgYSBwdWJsaWMgaWRlbnRpZmllciwgbm90IGEgc2VjcmV0OiBHaXRIdWIgZXhwZWN0cyBpdCB0byBzaGlwCiAqIGluc2lkZSB0aGUgYXBwLiBTdG9yaW5nIGl0IGluIHByZWZlcmVuY2VzIGxldHMgYSBidWlsZCB3aXRob3V0IGEgYmFrZWQtaW4KICogQ2xpZW50IElEIHN0aWxsIHNpZ24gdXNlcnMgaW4sIGJ5IHBhc3RpbmcgdGhlIHZhbHVlIGluIFNldHRpbmdzIOKGkiBHaXRIdWIuCiAqIFRoZSBDbGllbnQgU2VjcmV0IG5ldmVyIGJlbG9uZ3MgaGVyZSDigJQgRGV2aWNlIEZsb3cgZG9lcyBub3QgdXNlIG9uZS4KICovCmNsYXNzIEdpdEh1Yk9BdXRoQ29uZmlnKGNvbnRleHQ6IENvbnRleHQpIHsKICAgIHByaXZhdGUgdmFsIHByZWZzID0gY29udGV4dC5nZXRTaGFyZWRQcmVmZXJlbmNlcygibm9jLWdpdGh1Yi1vYXV0aCIsIENvbnRleHQuTU9ERV9QUklWQVRFKQoKICAgIGZ1biBjbGllbnRJZCgpOiBTdHJpbmcgPSBwcmVmcy5nZXRTdHJpbmcoS0VZLCAiIikub3JFbXB0eSgpLnRyaW0oKQoKICAgIGZ1biBzYXZlKGNsaWVudElkOiBTdHJpbmcpIHsKICAgICAgICBwcmVmcy5lZGl0KCkucHV0U3RyaW5nKEtFWSwgY2xpZW50SWQudHJpbSgpKS5hcHBseSgpCiAgICB9CgogICAgY29tcGFuaW9uIG9iamVjdCB7CiAgICAgICAgcHJpdmF0ZSBjb25zdCB2YWwgS0VZID0gImNsaWVudF9pZCIKCiAgICAgICAgLyoqIEdpdEh1YiBDbGllbnQgSURzIGFyZSBzaG9ydCBhbHBoYW51bWVyaWMgc3RyaW5ncy4gKi8KICAgICAgICB2YWwgVkFMSUQgPSBSZWdleCgiW0EtWmEtejAtOV17OCw2NH0iKQogICAgfQp9Cg==
+package com.androidharness.app.github
+
+import android.content.Context
+
+/**
+ * The GitHub OAuth Client ID used for Device Flow sign-in.
+ *
+ * A Client ID is a public identifier, not a secret: GitHub expects it to ship
+ * inside the app. Storing it in preferences lets a build without a baked-in
+ * Client ID still sign users in, by pasting the value in Settings → GitHub.
+ * The Client Secret never belongs here — Device Flow does not use one.
+ */
+class GitHubOAuthConfig(context: Context) {
+    private val prefs = context.getSharedPreferences("noc-github-oauth", Context.MODE_PRIVATE)
+
+    fun clientId(): String = prefs.getString(KEY, "").orEmpty().trim()
+
+    fun save(clientId: String) {
+        prefs.edit().putString(KEY, clientId.trim()).apply()
+    }
+
+    companion object {
+        private const val KEY = "client_id"
+
+        /** GitHub Client IDs are short alphanumeric strings. */
+        val VALID = Regex("[A-Za-z0-9]{8,64}")
+    }
+}
