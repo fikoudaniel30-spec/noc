@@ -83,11 +83,8 @@ internal fun DesktopCard(container: AppContainer) {
                     Button(
                         enabled = state !is DesktopState.Installing,
                         onClick = {
-                            scope.launch {
-                                error = ""
-                                val result = container.desktop.install()
-                                if (result.isFailure) error = result.exceptionOrNull()?.message.orEmpty()
-                            }
+                            error = ""
+                            container.desktop.installInBackground()
                         },
                     ) { Text(if (state is DesktopState.Ready || state is DesktopState.Running) "Repair" else "Install") }
 
@@ -95,9 +92,7 @@ internal fun DesktopCard(container: AppContainer) {
                         enabled = state is DesktopState.Ready || state is DesktopState.Running,
                         onClick = {
                             if (state is DesktopState.Running) container.desktop.stop() else {
-                                scope.launch {
-                                    container.desktop.start().onFailure { error = it.message ?: "Could not start the desktop." }
-                                }
+                                container.desktop.startInBackground()
                             }
                         },
                     ) { Text(if (state is DesktopState.Running) "Stop" else "Start") }

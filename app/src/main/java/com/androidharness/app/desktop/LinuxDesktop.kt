@@ -5,6 +5,7 @@ import com.androidharness.app.data.BgProcessEntry
 import com.androidharness.app.data.BgProcessStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,9 +82,11 @@ class LinuxDesktop(
         private val START_SCRIPT = """
             D=$DIR
             cd ${'$'}D
-            exec ./proot54 -0 -r ${'$'}D/rootfs -b /dev:/dev -b /proc:/proc -b /sys:/sys -w /root /bin/sh -c '
+            exec ./proot54 --kill-on-exit -0 -r ${'$'}D/rootfs -b /dev:/dev -b /proc:/proc -b /sys:/sys -w /root /bin/sh -c '
               $GUEST
               export HOME=/root DISPLAY=localhost:1
+              for n in Xvfb x11vnc xfce4-session python3; do kill ${'$'}(pidof ${'$'}n 2>/dev/null) 2>/dev/null; done
+              sleep 1
               Xvfb :1 -screen 0 1280x800x24 -nolisten unix -listen tcp -ac -nolock >/tmp/x.log 2>&1 &
               sleep 3
               dbus-daemon --session --address=tcp:host=127.0.0.1,port=24800 >/tmp/dbus.log 2>&1 &
@@ -100,6 +103,23 @@ class LinuxDesktop(
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * Installs and starts outlive the Settings screen: they used to run on the
+     * card's rememberCoroutineScope, so leaving the page cancelled them and
+     * surfaced "rememberCoroutineScope left the composition".
+     */
+    private val work = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+    )
+
+    fun installInBackground() {
+        work.launch { install() }
+    }
+
+    fun startInBackground() {
+        work.launch { start() }
+    }
     private val _state = MutableStateFlow<DesktopState>(
         if (File(MARKER).isFile) DesktopState.Ready else DesktopState.NotInstalled,
     )

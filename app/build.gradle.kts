@@ -68,8 +68,8 @@ android {
         // Play build, which has no sandbox to drive and must meet Play's floor,
         // keeps the modern value.
         targetSdk = if (distributionChannel == "play") 36 else 28
-        versionCode = 20
-        versionName = "0.1.19"
+        versionCode = 21
+        versionName = "0.1.20"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         if (hasNdk) {
