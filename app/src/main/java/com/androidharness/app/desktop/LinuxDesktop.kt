@@ -59,19 +59,18 @@ class LinuxDesktop(
             cd ${'$'}D
             if [ ! -x proot54 ]; then
               curl -sL -o proot.apk https://dl-cdn.alpinelinux.org/alpine/edge/community/aarch64/proot-static-5.4.0-r2.apk
-              tar -xzf proot.apk usr/bin/proot.static
-              mv usr/bin/proot.static proot54
-              chmod 755 proot54
+              python3 -c "import tarfile,os; t=tarfile.open('proot.apk'); open('proot54','wb').write(t.extractfile('usr/bin/proot.static').read()); os.chmod('proot54',0o755)"
             fi
             if [ ! -x rootfs/bin/busybox ]; then
               curl -sL -o mini.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz
               rm -rf rootfs
               mkdir rootfs
-              tar -xzf mini.tar.gz -C rootfs
+              python3 -c "import tarfile; tarfile.open('mini.tar.gz').extractall('rootfs', filter='fully_trusted')"
             fi
             ./proot54 -0 -r ${'$'}D/rootfs -b /dev:/dev -b /proc:/proc -b /sys:/sys -w / /bin/sh -c '
               $GUEST
-              printf "http://dl-cdn.alpinelinux.org/alpine/v3.22/main\nhttp://dl-cdn.alpinelinux.org/alpine/v3.22/community\n" > /etc/apk/repositories
+              printf "http://dl-cdn.alpinelinux.org/alpine/edge/main\nhttp://dl-cdn.alpinelinux.org/alpine/edge/community\n" > /etc/apk/repositories
+              printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
               apk update -q
               apk add -q --no-progress xfce4 xfce4-session xfce4-terminal dbus-x11 xvfb x11vnc \
                 novnc websockify font-dejavu ca-certificates xkeyboard-config xkbcomp
