@@ -61,9 +61,15 @@ android {
     defaultConfig {
         applicationId = "dev.lord8mysteries.noc"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 13
-        versionName = "0.1.12"
+        // The sandbox executes the guest rootfs binaries, and Android 10+ denies
+        // execve of app-private files to every app targeting 29 or more, which
+        // surfaced as "EACCES" from every /bin/busybox and /usr/bin/dash inside
+        // the images. The GitHub build targets 28 so PRoot can run at all; the
+        // Play build, which has no sandbox to drive and must meet Play's floor,
+        // keeps the modern value.
+        targetSdk = if (distributionChannel == "play") 36 else 28
+        versionCode = 14
+        versionName = "0.1.13"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         if (hasNdk) {

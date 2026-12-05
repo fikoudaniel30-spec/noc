@@ -9,6 +9,15 @@ import androidx.core.content.ContextCompat
 
 /** Broad read/write access to shared storage, using the permission available on the device. */
 object StorageAccess {
+    /**
+     * Apps targeting 29 or lower keep the legacy permission model on every
+     * Android version. The GitHub build targets 28 so PRoot can execve the
+     * sandbox binaries, which means MANAGE_EXTERNAL_STORAGE is not grantable to
+     * it at all and shared storage must go through the runtime pair instead.
+     */
+    fun usesLegacyPermissions(context: Context): Boolean =
+        context.applicationInfo.targetSdkVersion < 30
+
     fun isGranted(context: Context): Boolean = isGranted(
         sdkInt = Build.VERSION.SDK_INT,
         allFilesAccess = { Environment.isExternalStorageManager() },
@@ -16,6 +25,7 @@ object StorageAccess {
         permissionGranted = {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         },
+        legacyTarget = usesLegacyPermissions(context),
     )
 
     // Keep platform calls lazy: neither storage API exists on Android 8 or 9.
@@ -24,17 +34,24 @@ object StorageAccess {
         allFilesAccess: () -> Boolean,
         legacyStorage: () -> Boolean,
         permissionGranted: (String) -> Boolean,
+        legacyTarget: Boolean = false,
     ): Boolean = when {
-        sdkInt >= 30 -> allFilesAccess()
-        sdkInt == 29 && !legacyStorage() -> false
-        else -> runtimePermissions(sdkInt).all(permissionGranted)
+        sdkInt >= 30 && !legacyTarget -> allFilesAccess()
+        sdkInt == 29 && !legacyStorage() && !legacyTarget -> false
+        // Everything else, including a legacy-target app on Android 11+, reads
+        // shared storage through the runtime pair.
+        else -> LEGACY_SHARED.all(permissionGranted)
     }
 
-    fun runtimePermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> =
-        if (sdkInt >= 30) emptyArray() else arrayOf(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE,
-        )
+    fun runtimePermissions(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        legacyTarget: Boolean = false,
+    ): Array<String> = if (sdkInt >= 30 && !legacyTarget) emptyArray() else LEGACY_SHARED
+
+    private val LEGACY_SHARED = arrayOf(
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    )
 
     /**
      * The everyday storage dialog. Up to Android 10 it is the same read and write pair as full

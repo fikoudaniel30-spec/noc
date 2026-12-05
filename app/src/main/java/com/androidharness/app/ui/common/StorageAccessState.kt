@@ -47,11 +47,16 @@ fun rememberStorageAccess(): StorageAccessState {
     }
 
     return StorageAccessState(granted, request = {
-        if (Build.VERSION.SDK_INT >= 30 || StorageAccess.isGranted(context)) {
+        // A GitHub build targets 28 so PRoot can execute the sandbox binaries, so
+        // it can never hold MANAGE_EXTERNAL_STORAGE: the runtime pair is its route
+        // to shared storage, and the All-files page would grant nothing.
+        val legacy = StorageAccess.usesLegacyPermissions(context)
+        if ((Build.VERSION.SDK_INT >= 30 && !legacy) || StorageAccess.isGranted(context)) {
             SystemGrants.openAllFilesAccess(context)
         } else {
             val activity = context.storageActivity()
-            val missing = StorageAccess.runtimePermissions().filter {
+            val needed = StorageAccess.runtimePermissions(legacyTarget = legacy)
+            val missing = needed.filter {
                 androidx.core.content.ContextCompat.checkSelfPermission(context, it) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED
             }
@@ -59,10 +64,10 @@ fun rememberStorageAccess(): StorageAccessState {
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
             }) {
                 // A permanently denied permission cannot show another runtime dialog.
-                SystemGrants.openAllFilesAccess(context)
+                if (legacy) SystemGrants.openAppDetails(context) else SystemGrants.openAllFilesAccess(context)
             } else {
                 requested = true
-                launcher.launch(StorageAccess.runtimePermissions())
+                launcher.launch(needed)
             }
         }
     }, refresh = refresh)

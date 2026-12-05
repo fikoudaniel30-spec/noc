@@ -479,29 +479,40 @@ class SandboxManager(
 
     /**
      * Android 10+ blocks execve of app-data files for targetSdk 29+, so the
-     * Termux binaries normally go through /system/bin/linker64. PRoot is a
-     * special case: it traces its own children and re-execs them, and going
-     * through the linker makes its argv[0] the linker path. Both forms are
+     * Termux binaries normally go through /system/bin/linker64. Every form is
      * tried at install time and the one that actually answers `--version` is
-     * remembered.
+     * remembered; this reads that answer back instead of assuming one.
      */
     private fun launcherPrefix(proot: File): List<String> {
         val linker = linuxEnv.linkerPath()
-        // Direct exec is denied for app-private executables on recent Android.
-        // `--argv0` is essential: without it PRoot re-execs the first guest binary
-        // as /bin/busybox or /usr/bin/dash on the *host*, which produces ENOENT.
-        return if (linker != null) {
-            listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath)
-        } else {
-            listOf(proot.absolutePath)
+        return when (prefs.getString("launcher", null)) {
+            // Only permitted when the app targets API 28 or lower.
+            "direct" -> listOf(proot.absolutePath)
+            "linker" -> loaderOrDirect(linker, proot)
+            // Older loaders accepted --argv0 to keep PRoot as argv[0]. Android 15
+            // rejects it outright with "expected absolute path: --argv0", and it
+            // is not needed there: the loader already passes the program path as
+            // argv[0]. Kept only for devices that were calibrated that way.
+            "linker-argv0" -> if (linker != null) {
+                listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath)
+            } else {
+                listOf(proot.absolutePath)
+            }
+            // Not calibrated yet: the plain loader form works on every Android
+            // that refuses a direct exec.
+            else -> loaderOrDirect(linker, proot)
         }
     }
+
+    private fun loaderOrDirect(linker: String?, proot: File): List<String> =
+        if (linker != null) listOf(linker, proot.absolutePath) else listOf(proot.absolutePath)
 
     /** Tests PRoot through Android's linker while preserving PRoot as argv[0]. */
     private suspend fun calibrateLauncher(proot: File) = withContext(Dispatchers.IO) {
         val linker = linuxEnv.linkerPath()
         val candidates = buildList {
             add("direct" to listOf(proot.absolutePath, "--version"))
+            if (linker != null) add("linker" to listOf(linker, proot.absolutePath, "--version"))
             if (linker != null) add("linker-argv0" to listOf(linker, "--argv0", proot.absolutePath, proot.absolutePath, "--version"))
         }
         for ((name, cmd) in candidates) {
