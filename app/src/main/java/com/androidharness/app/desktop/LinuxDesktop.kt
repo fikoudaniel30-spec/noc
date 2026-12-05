@@ -22,10 +22,14 @@ sealed class DesktopState {
  * A full desktop for the agent: XFCE on Xvfb, a real browser, and a VNC server
  * exposed to the phone as a noVNC page on localhost.
  *
- * Everything runs inside the Debian sandbox rootfs (PRoot), so the desktop sees
+ * Everything runs inside the Alpine sandbox rootfs (PRoot), so the desktop sees
  * the sandbox's files, not the phone's. The app (or the user) then watches the
  * screen at [URL] and can take over with a touch: noVNC forwards pointer and
  * keyboard events, which is what makes CAPTCHA hand-off possible.
+ *
+ * Alpine rather than Debian: the glibc binaries of Debian die of SIGSYS under
+ * PRoot on Android 15, while Alpine's musl userspace runs (see LinuxDesktop's
+ * commit history and SandboxManager).
  */
 class LinuxDesktop(
     private val context: Context,
@@ -38,12 +42,11 @@ class LinuxDesktop(
 
         private val INSTALL_SCRIPT = """
             set -e
-            export DEBIAN_FRONTEND=noninteractive
+            apk update -q
+            apk add -q --no-progress \
+              xfce4 xfce4-session xfce4-terminal dbus-x11 xvfb x11vnc \
+              novnc websockify firefox-esr font-dejavu ca-certificates procps-ng
             mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-            apt-get -o APT::Sandbox::User=root update -qq
-            apt-get -o APT::Sandbox::User=root install -y --no-install-recommends \
-              xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify \
-              firefox-esr fonts-dejavu-core ca-certificates procps
             mkdir -p $GUEST_DIR
             touch $GUEST_DIR/.installed
         """.trimIndent()
@@ -51,10 +54,10 @@ class LinuxDesktop(
         private val START_SCRIPT = """
             export DISPLAY=:1
             mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-            Xvfb :1 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-            sleep 1
-            dbus-launch --exit-with-session xfce4-session >/dev/null 2>&1 &
+            Xvfb :1 -screen 0 1280x800x24 -nolisten tcp -ac >/dev/null 2>&1 &
             sleep 2
+            dbus-launch --exit-with-session xfce4-session >/dev/null 2>&1 &
+            sleep 3
             x11vnc -display :1 -forever -shared -nopw -rfbport 5900 -localhost >/dev/null 2>&1 &
             websockify --web=/usr/share/novnc $PORT 127.0.0.1:5900 >/dev/null 2>&1 &
             wait
@@ -66,7 +69,7 @@ class LinuxDesktop(
 
     @Volatile private var process: Process? = null
 
-    private fun marker(): File = File(sandbox.rootfsOf(SandboxImage.DEBIAN), "$GUEST_DIR/.installed")
+    private fun marker(): File = File(sandbox.rootfsOf(SandboxImage.ALPINE), "$GUEST_DIR/.installed")
 
     val isInstalled: Boolean get() = marker().isFile
 
@@ -74,12 +77,12 @@ class LinuxDesktop(
         if (isInstalled) _state.value = DesktopState.Ready
     }
 
-    /** Installs XFCE, Firefox and the VNC bridge inside the Debian image. */
+    /** Installs XFCE, Firefox and the VNC bridge inside the Alpine image. */
     suspend fun install(): Result<Unit> = withContext(Dispatchers.IO) {
-        val image = SandboxImage.DEBIAN
+        val image = SandboxImage.ALPINE
         if (!sandbox.isInstalled(image)) {
             return@withContext Result.failure(
-                IllegalStateException("Install the Debian sandbox first (Settings → Environment)."),
+                IllegalStateException("Install the Alpine sandbox first (Settings → Environment)."),
             )
         }
         _state.value = DesktopState.Installing("Installing XFCE, Firefox and the VNC bridge (several minutes)…")
@@ -87,7 +90,7 @@ class LinuxDesktop(
             val run = sandbox.exec(INSTALL_SCRIPT, cwd = "/root", timeoutSeconds = 1800, image = image)
             if (run.exitCode != 0) {
                 val details = buildString {
-                    append("apt-get exit ").append(run.exitCode)
+                    append("apk exit ").append(run.exitCode)
                     if (run.timedOut) append(" (timeout)")
                     if (run.stderr.isNotBlank()) appendLine().append(run.stderr.trimEnd())
                     if (run.stdout.isNotBlank()) appendLine().append(run.stdout.trimEnd())
@@ -107,8 +110,8 @@ class LinuxDesktop(
     /** Starts Xvfb + XFCE + x11vnc + noVNC inside the sandbox. */
     suspend fun start(): Result<Unit> {
         if (!isInstalled) return Result.failure(IllegalStateException("Install the desktop first."))
-        if (!sandbox.isInstalled(SandboxImage.DEBIAN)) {
-            return Result.failure(IllegalStateException("Install the Debian sandbox first."))
+        if (!sandbox.isInstalled(SandboxImage.ALPINE)) {
+            return Result.failure(IllegalStateException("Install the Alpine sandbox first."))
         }
         // If Android killed the long-running desktop process, its marker is
         // stale. Detect it and reinstall instead of pretending it is running.
@@ -123,7 +126,7 @@ class LinuxDesktop(
         val proot = sandbox.prootExecutable()
             ?: return Result.failure(IllegalStateException("PRoot is missing; reinstall the sandbox."))
         return runCatching {
-            process = ProcessBuilder(sandbox.argv(proot, sandbox.shellCommand(SandboxImage.DEBIAN, START_SCRIPT), "/root", SandboxImage.DEBIAN))
+            process = ProcessBuilder(sandbox.argv(proot, sandbox.shellCommand(SandboxImage.ALPINE, START_SCRIPT), "/root", SandboxImage.ALPINE))
                 .directory(sandbox.sandboxDir)
                 .apply { environment().putAll(sandbox.hostEnvironment()) }
                 .start()

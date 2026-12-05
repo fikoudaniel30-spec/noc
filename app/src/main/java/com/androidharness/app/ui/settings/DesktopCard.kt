@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 
 /**
  * A complete desktop for the agent: XFCE, a real browser, files and commands,
- * all inside the Debian sandbox and reachable as a noVNC page on localhost.
+ * all inside the Alpine sandbox and reachable as a noVNC page on localhost.
  */
 @Composable
 internal fun DesktopCard(container: AppContainer) {
@@ -61,10 +61,10 @@ internal fun DesktopCard(container: AppContainer) {
             ) {
                 Text("A whole computer for the agent", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "XFCE desktop with a terminal, a file manager and Firefox, running inside the Debian " +
+                    "XFCE desktop with a terminal, a file manager and Firefox, running inside the Alpine " +
                         "sandbox. The screen is served as a web page on this phone, so you can watch what " +
                         "the agent is doing and take over with a finger when it hits a CAPTCHA or a login. " +
-                        "It needs the Debian image (≈1 GB of packages) and about 1.5 GB of free storage.",
+                        "It needs the Alpine image (≈1 GB of packages) and about 1.5 GB of free storage.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
