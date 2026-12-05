@@ -61,10 +61,11 @@ internal fun DesktopCard(container: AppContainer) {
             ) {
                 Text("A whole computer for the agent", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "XFCE desktop with a terminal, a file manager and Firefox, running inside the Alpine " +
-                        "sandbox. The screen is served as a web page on this phone, so you can watch what " +
-                        "the agent is doing and take over with a finger when it hits a CAPTCHA or a login. " +
-                        "It needs the Alpine image (≈1 GB of packages) and about 1.5 GB of free storage.",
+                    "XFCE desktop with a terminal, a file manager and Firefox, running inside an Alpine " +
+                        "sandbox in /data/local/tmp. The screen is served as a web page on this phone, so you " +
+                        "can watch what the agent is doing and take over with a finger when it hits a CAPTCHA " +
+                        "or a login. It runs through Shizuku, because Android blocks an app's own process " +
+                        "from starting an X server, and needs about 1.5 GB of free storage.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -354,7 +354,7 @@ class AppContainer(val appContext: Context) {
     val sandbox = com.androidharness.app.sandbox.SandboxManager(appContext, linuxEnv, secrets)
 
     /** Optional full desktop (XFCE + Firefox) running inside the Debian image. */
-    val desktop = com.androidharness.app.desktop.LinuxDesktop(appContext, sandbox)
+    val desktop = com.androidharness.app.desktop.LinuxDesktop(appContext, backgroundProcesses)
 
     val registry = ToolRegistry.default(
         fetchClient, todoStore, backgroundProcesses, linuxEnv, shizuku, shellRouter, skills, codeGraph,

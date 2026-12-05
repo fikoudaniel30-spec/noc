@@ -1,16 +1,17 @@
 package com.androidharness.app.desktop
 
 import android.content.Context
-import com.androidharness.app.sandbox.SandboxImage
-import com.androidharness.app.sandbox.SandboxManager
+import com.androidharness.app.data.BgProcessEntry
+import com.androidharness.app.data.BgProcessStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
+import java.net.InetSocketAddress
+import java.net.Socket
 
 sealed class DesktopState {
     object NotInstalled : DesktopState()
@@ -24,143 +25,145 @@ sealed class DesktopState {
  * A full desktop for the agent: XFCE on Xvfb, a real browser, and a VNC server
  * exposed to the phone as a noVNC page on localhost.
  *
- * Everything runs inside the Alpine sandbox rootfs (PRoot), so the desktop sees
- * the sandbox's files, not the phone's. The app (or the user) then watches the
- * screen at [URL] and can take over with a touch: noVNC forwards pointer and
- * keyboard events, which is what makes CAPTCHA hand-off possible.
+ * It cannot run from the app's own process. Android installs a seccomp filter
+ * into every app process, that filter is inherited inside PRoot, and it kills
+ * both the X server and Weston with SIGSYS (see the commit that added this
+ * note). The same stack starts fine in the privileged shell's domain, so the
+ * whole desktop lives in `/data/local/tmp` and is driven through Shizuku.
  *
- * Alpine rather than Debian: the glibc binaries of Debian die of SIGSYS under
- * PRoot on Android 15, while Alpine's musl userspace runs (see LinuxDesktop's
- * commit history and SandboxManager).
+ * Two limits of PRoot shape the scripts below and are not incidental:
+ * binding a UNIX socket fails there, so Xvfb listens on TCP and dbus runs on a
+ * TCP address; and `shmget` is refused, so x11vnc runs with `-noshm`.
  */
 class LinuxDesktop(
     private val context: Context,
-    private val sandbox: SandboxManager,
+    private val background: BgProcessStore,
 ) {
     companion object {
         const val PORT = 6080
         const val URL = "http://127.0.0.1:$PORT/vnc.html?autoconnect=1&resize=scale"
-        private const val GUEST_DIR = "/opt/noc-desktop"
 
-        /**
-         * The desktop cannot start on this platform yet: Android installs a
-         * seccomp filter into every app process, that filter is inherited inside
-         * PRoot, and it kills both the X server (XKB/lock-file handling) and
-         * Weston with SIGSYS. A seccomp filter cannot be removed from user space,
-         * so Settings keeps the card hidden until a working path exists. Flip
-         * this back once one does: [start] reports the real error either way.
-         */
-        val SUPPORTED = false
+        /** Needs Shizuku: the app process cannot start an X server. */
+        val SUPPORTED = true
+
+        private const val DIR = "/data/local/tmp/noc-desktop"
+        private const val MARKER = "$DIR/.installed"
+        private const val PREFS = "noc-desktop"
+
+        private const val GUEST = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         private val INSTALL_SCRIPT = """
             set -e
-            apk update -q
-            apk add -q --no-progress \
-              xfce4 xfce4-session xfce4-terminal dbus-x11 xvfb x11vnc \
-              novnc websockify firefox-esr font-dejavu ca-certificates procps-ng
-            mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-            mkdir -p $GUEST_DIR
-            touch $GUEST_DIR/.installed
+            D=$DIR
+            mkdir -p ${'$'}D
+            cd ${'$'}D
+            if [ ! -x proot54 ]; then
+              curl -sL -o proot.apk https://dl-cdn.alpinelinux.org/alpine/edge/community/aarch64/proot-static-5.4.0-r2.apk
+              tar -xzf proot.apk usr/bin/proot.static
+              mv usr/bin/proot.static proot54
+              chmod 755 proot54
+            fi
+            if [ ! -x rootfs/bin/busybox ]; then
+              curl -sL -o mini.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/alpine-minirootfs-3.22.8-aarch64.tar.gz
+              rm -rf rootfs
+              mkdir rootfs
+              tar -xzf mini.tar.gz -C rootfs
+            fi
+            ./proot54 -0 -r ${'$'}D/rootfs -b /dev:/dev -b /proc:/proc -b /sys:/sys -w / /bin/sh -c '
+              $GUEST
+              printf "http://dl-cdn.alpinelinux.org/alpine/v3.22/main\nhttp://dl-cdn.alpinelinux.org/alpine/v3.22/community\n" > /etc/apk/repositories
+              apk update -q
+              apk add -q --no-progress xfce4 xfce4-session xfce4-terminal dbus-x11 xvfb x11vnc \
+                novnc websockify font-dejavu ca-certificates xkeyboard-config xkbcomp
+            '
+            touch ${'$'}D/.installed
         """.trimIndent()
 
         private val START_SCRIPT = """
-            export DISPLAY=:1
-            mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
-            Xvfb :1 -screen 0 1280x800x24 -nolisten tcp -ac >/dev/null 2>&1 &
-            sleep 2
-            dbus-launch --exit-with-session xfce4-session >/dev/null 2>&1 &
-            sleep 3
-            x11vnc -display :1 -forever -shared -nopw -rfbport 5900 -localhost >/dev/null 2>&1 &
-            websockify --web=/usr/share/novnc $PORT 127.0.0.1:5900 >/dev/null 2>&1 &
-            wait
+            D=$DIR
+            cd ${'$'}D
+            exec ./proot54 -0 -r ${'$'}D/rootfs -b /dev:/dev -b /proc:/proc -b /sys:/sys -w /root /bin/sh -c '
+              $GUEST
+              export HOME=/root DISPLAY=localhost:1
+              Xvfb :1 -screen 0 1280x800x24 -nolisten unix -listen tcp -ac -nolock >/tmp/x.log 2>&1 &
+              sleep 3
+              dbus-daemon --session --address=tcp:host=127.0.0.1,port=24800 >/tmp/dbus.log 2>&1 &
+              sleep 1
+              export DBUS_SESSION_BUS_ADDRESS=tcp:host=127.0.0.1,port=24800
+              xfce4-session >/tmp/xfce.log 2>&1 &
+              sleep 6
+              x11vnc -display localhost:1 -forever -shared -nopw -rfbport 5900 -noshm -noxdamage >/tmp/vnc.log 2>&1 &
+              sleep 2
+              websockify --web=/usr/share/novnc $PORT 127.0.0.1:5900 >/tmp/ws.log 2>&1 &
+              wait
+            '
         """.trimIndent()
     }
 
-    private val _state = MutableStateFlow<DesktopState>(DesktopState.NotInstalled)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow<DesktopState>(
+        if (File(MARKER).isFile) DesktopState.Ready else DesktopState.NotInstalled,
+    )
     val state: StateFlow<DesktopState> = _state.asStateFlow()
 
-    @Volatile private var process: Process? = null
+    val isInstalled: Boolean get() = File(MARKER).isFile
 
-    private fun marker(): File = File(sandbox.rootfsOf(SandboxImage.ALPINE), "$GUEST_DIR/.installed")
-
-    val isInstalled: Boolean get() = marker().isFile
-
-    init {
-        if (isInstalled) _state.value = DesktopState.Ready
-    }
-
-    /** Installs XFCE, Firefox and the VNC bridge inside the Alpine image. */
+    /** Installs the Alpine desktop into /data/local/tmp through the privileged shell. */
     suspend fun install(): Result<Unit> = withContext(Dispatchers.IO) {
-        val image = SandboxImage.ALPINE
-        if (!sandbox.isInstalled(image)) {
-            return@withContext Result.failure(
-                IllegalStateException("Install the Alpine sandbox first (Settings → Environment)."),
-            )
+        _state.value = DesktopState.Installing("Downloading Alpine…")
+        val started = try {
+            background.start(INSTALL_SCRIPT, File("/data/local/tmp"))
+        } catch (e: Exception) {
+            _state.value = DesktopState.Failed(e.message ?: "Could not start the installer.")
+            return@withContext Result.failure<Unit>(e)
         }
-        _state.value = DesktopState.Installing("Installing XFCE, Firefox and the VNC bridge (several minutes)…")
-        try {
-            val run = sandbox.exec(INSTALL_SCRIPT, cwd = "/root", timeoutSeconds = 1800, image = image)
-            if (run.exitCode != 0) {
-                val details = buildString {
-                    append("apk exit ").append(run.exitCode)
-                    if (run.timedOut) append(" (timeout)")
-                    if (run.stderr.isNotBlank()) appendLine().append(run.stderr.trimEnd())
-                    if (run.stdout.isNotBlank()) appendLine().append(run.stdout.trimEnd())
-                }
-                val reason = details.takeLast(2500)
-                _state.value = DesktopState.Failed(reason)
-                return@withContext Result.failure(IllegalStateException(reason))
-            }
+        if (!started.viaShizuku) {
+            val reason = "The desktop needs Shizuku: the app's own process cannot start X."
+            _state.value = DesktopState.Failed(reason)
+            return@withContext Result.failure(IllegalStateException(reason))
+        }
+        val code = awaitExit(started.entry, timeoutSeconds = 3600)
+        if (code == 0) {
             _state.value = DesktopState.Ready
             Result.success(Unit)
-        } catch (e: Exception) {
-            _state.value = DesktopState.Failed(e.message ?: "Desktop installation failed.")
-            Result.failure(e)
+        } else {
+            val reason = if (code == null) "The installation did not finish." else "The installation failed (exit $code)."
+            _state.value = DesktopState.Failed(reason)
+            Result.failure(IllegalStateException(reason))
         }
     }
 
-    /** Starts Xvfb + XFCE + x11vnc + noVNC inside the sandbox. */
+    /** Starts Xvfb + XFCE + x11vnc + noVNC in the privileged shell. */
     suspend fun start(): Result<Unit> {
         if (!isInstalled) return Result.failure(IllegalStateException("Install the desktop first."))
-        if (!sandbox.isInstalled(SandboxImage.ALPINE)) {
-            return Result.failure(IllegalStateException("Install the Alpine sandbox first."))
-        }
-        // If Android killed the long-running desktop process, its marker is
-        // stale. Detect it and reinstall instead of pretending it is running.
-        if (process?.isAlive == false) {
-            process = null
-            _state.value = DesktopState.Ready
-        }
-        if (process?.isAlive == true) {
+        val runningId = prefs.getInt("job", 0)
+        if (runningId > 0 && portOpen()) {
             _state.value = DesktopState.Running
             return Result.success(Unit)
         }
-        val proot = sandbox.prootExecutable()
-            ?: return Result.failure(IllegalStateException("PRoot is missing; reinstall the sandbox."))
         return runCatching {
-            val started = ProcessBuilder(
-                sandbox.argv(proot, sandbox.shellCommand(SandboxImage.ALPINE, START_SCRIPT), "/root", SandboxImage.ALPINE),
-            )
-                .directory(sandbox.sandboxDir)
-                .apply { environment().putAll(sandbox.hostEnvironment()) }
-                .start()
-            process = started
-            val stderr = StringBuilder()
-            val reader = thread(name = "noc-desktop-err") {
-                runCatching {
-                    started.errorStream.bufferedReader().use { input ->
-                        input.forEachLine { line -> stderr.appendLine(line) }
-                    }
+            val started = background.start(START_SCRIPT, File("/data/local/tmp"))
+            if (!started.viaShizuku) {
+                throw IllegalStateException("The desktop needs Shizuku: the app's own process cannot start X.")
+            }
+            prefs.edit().putInt("job", started.entry.id).apply()
+            // The stack is only useful once noVNC answers, and a launch that dies
+            // straight away must not report Running.
+            var up = false
+            for (attempt in 1..20) {
+                delay(1_000)
+                if (portOpen()) {
+                    up = true
+                    break
                 }
             }
-            // A desktop that dies within five seconds never drew a frame. Report
-            // what it printed instead of leaving the card on Running.
-            val diedEarly = withContext(Dispatchers.IO) { started.waitFor(5, TimeUnit.SECONDS) }
-            if (diedEarly) {
-                runCatching { reader.join(1500) }
-                process = null
-                val detail = stderr.lines().filter { it.isNotBlank() }.takeLast(3).joinToString(" ")
-                throw IllegalStateException(detail.ifBlank { "The desktop stopped right after starting." })
+            if (!up) {
+                prefs.edit().remove("job").apply()
+                background.kill(started.entry.id)
+                val tail = logTail(started.entry)
+                throw IllegalStateException(
+                    tail.ifBlank { "The desktop did not come up on port $PORT." },
+                )
             }
             _state.value = DesktopState.Running
         }.onFailure {
@@ -169,8 +172,37 @@ class LinuxDesktop(
     }
 
     fun stop() {
-        runCatching { process?.destroyForcibly() }
-        process = null
-        if (isInstalled) _state.value = DesktopState.Ready else _state.value = DesktopState.NotInstalled
+        val job = prefs.getInt("job", 0)
+        if (job > 0) {
+            runCatching { kotlinx.coroutines.runBlocking { background.kill(job) } }
+            prefs.edit().remove("job").apply()
+        }
+        _state.value = if (isInstalled) DesktopState.Ready else DesktopState.NotInstalled
     }
+
+    /** True when something accepts connections on the noVNC port. */
+    private fun portOpen(): Boolean = runCatching {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", PORT), 700) }
+        true
+    }.getOrDefault(false)
+
+    private suspend fun awaitExit(entry: BgProcessEntry, timeoutSeconds: Int): Int? {
+        val exitFile = File(entry.exitCodePath)
+        val deadline = System.currentTimeMillis() + timeoutSeconds * 1000L
+        while (System.currentTimeMillis() < deadline) {
+            if (exitFile.isFile) {
+                return exitFile.readText().trim().toIntOrNull()
+            }
+            delay(1_500)
+        }
+        return null
+    }
+
+    private fun logTail(entry: BgProcessEntry): String = runCatching {
+        File(entry.logPath).readLines()
+            .filter { it.isNotBlank() }
+            .takeLast(3)
+            .joinToString(" ")
+            .take(300)
+    }.getOrDefault("")
 }
