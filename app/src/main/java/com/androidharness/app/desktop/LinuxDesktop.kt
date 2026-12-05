@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 sealed class DesktopState {
     object NotInstalled : DesktopState()
@@ -39,6 +41,16 @@ class LinuxDesktop(
         const val PORT = 6080
         const val URL = "http://127.0.0.1:$PORT/vnc.html?autoconnect=1&resize=scale"
         private const val GUEST_DIR = "/opt/noc-desktop"
+
+        /**
+         * The desktop cannot start on this platform yet: Android installs a
+         * seccomp filter into every app process, that filter is inherited inside
+         * PRoot, and it kills both the X server (XKB/lock-file handling) and
+         * Weston with SIGSYS. A seccomp filter cannot be removed from user space,
+         * so Settings keeps the card hidden until a working path exists. Flip
+         * this back once one does: [start] reports the real error either way.
+         */
+        val SUPPORTED = false
 
         private val INSTALL_SCRIPT = """
             set -e
@@ -126,10 +138,30 @@ class LinuxDesktop(
         val proot = sandbox.prootExecutable()
             ?: return Result.failure(IllegalStateException("PRoot is missing; reinstall the sandbox."))
         return runCatching {
-            process = ProcessBuilder(sandbox.argv(proot, sandbox.shellCommand(SandboxImage.ALPINE, START_SCRIPT), "/root", SandboxImage.ALPINE))
+            val started = ProcessBuilder(
+                sandbox.argv(proot, sandbox.shellCommand(SandboxImage.ALPINE, START_SCRIPT), "/root", SandboxImage.ALPINE),
+            )
                 .directory(sandbox.sandboxDir)
                 .apply { environment().putAll(sandbox.hostEnvironment()) }
                 .start()
+            process = started
+            val stderr = StringBuilder()
+            val reader = thread(name = "noc-desktop-err") {
+                runCatching {
+                    started.errorStream.bufferedReader().use { input ->
+                        input.forEachLine { line -> stderr.appendLine(line) }
+                    }
+                }
+            }
+            // A desktop that dies within five seconds never drew a frame. Report
+            // what it printed instead of leaving the card on Running.
+            val diedEarly = withContext(Dispatchers.IO) { started.waitFor(5, TimeUnit.SECONDS) }
+            if (diedEarly) {
+                runCatching { reader.join(1500) }
+                process = null
+                val detail = stderr.lines().filter { it.isNotBlank() }.takeLast(3).joinToString(" ")
+                throw IllegalStateException(detail.ifBlank { "The desktop stopped right after starting." })
+            }
             _state.value = DesktopState.Running
         }.onFailure {
             _state.value = DesktopState.Failed(it.message ?: "Could not start the desktop.")

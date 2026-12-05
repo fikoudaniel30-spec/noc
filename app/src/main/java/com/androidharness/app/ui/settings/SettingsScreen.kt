@@ -137,6 +137,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.AppContainer
 import com.androidharness.app.R
+import com.androidharness.app.desktop.LinuxDesktop
 import com.androidharness.app.agent.PermissionMode
 import com.androidharness.app.llm.effectiveApiKey
 import com.androidharness.app.data.AppSettings
@@ -839,7 +840,8 @@ private fun TerminalSection(
     }
     SettingsAnchor(R.string.build_tools_card_title) { AndroidBuildToolsRow(container, appShellOk) }
     SandboxCard(container)
-    DesktopCard(container)
+    // Hidden while the desktop cannot start: see LinuxDesktop.SUPPORTED.
+    if (LinuxDesktop.SUPPORTED) DesktopCard(container)
     SecretsCard(container)
     SettingsDisclosure(Icons.Rounded.Shield, stringResource(R.string.settings_device_advanced), stringResource(R.string.settings_device_advanced_summary),
         anchors = setOf(R.string.settings_root_title)) {
